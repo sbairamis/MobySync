@@ -379,17 +379,20 @@ public class FakeCredentialsHelper() : CredentialsHelper(NullLogger<CredentialsH
 public class FakeRegistryHelper(Dictionary<string, string?> remoteDigests)
     : RegistryHelper(NullLogger<RegistryHelper>.Instance, null!)
 {
-    public Func<string, string, AuthConfig, Task<string?>>? OnGetManifestDigest { get; set; }
+    public Func<string, string, AuthConfig, Task<string>>? OnGetManifestDigest { get; set; }
 
-    public override Task<string?> GetManifestDigest(string baseImageName, string tag, AuthConfig credentials)
+    public override Task<string> GetManifestDigest(string baseImageName, string tag, AuthConfig credentials)
     {
         if (OnGetManifestDigest is not null)
         {
             return OnGetManifestDigest(baseImageName, tag, credentials);
         }
 
+        // Like the real helper, never answer without a digest: an unknown image is a registry error
         var key = $"{baseImageName}:{tag}";
-        return Task.FromResult(remoteDigests.GetValueOrDefault(key));
+        return remoteDigests.GetValueOrDefault(key) is { } digest
+            ? Task.FromResult(digest)
+            : Task.FromException<string>(new InvalidOperationException($"No remote digest configured for {key}"));
     }
 }
 

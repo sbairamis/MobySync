@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Docker.DotNet.Models;
@@ -8,7 +9,6 @@ namespace MobySync.Helpers;
 
 public class RegistryHelper(ILogger<RegistryHelper> logger, IHttpClientFactory httpClientFactory)
 {
-    private const string DockerHubRegistry = "registry-1.docker.io";
     private const string DockerHubAuthRealm = "https://auth.docker.io/token";
     private const string DockerHubService = "registry.docker.io";
 
@@ -20,62 +20,45 @@ public class RegistryHelper(ILogger<RegistryHelper> logger, IHttpClientFactory h
         "application/vnd.oci.image.manifest.v1+json"
     ];
 
-    // Returns the manifest digest currently published for baseImageName:tag.
-    // Uses credentials if provided; falls back to anonymous on auth failure.
-    public virtual async Task<string?> GetManifestDigest(string baseImageName, string tag, AuthConfig credentials)
+    // Returns the manifest digest currently published for baseImageName:tag, or throws: a missing digest
+    // must never be mistaken for "up to date". Uses credentials if provided; falls back to anonymous on failure.
+    public virtual async Task<string> GetManifestDigest(string baseImageName, string tag, AuthConfig credentials)
     {
-        var (registryHost, repository) = ParseImageName(baseImageName);
+        var repository = RepositoryReference.Parse(baseImageName);
         var hasCredentials = !string.IsNullOrEmpty(credentials.Username);
 
         try
         {
-            var token = await GetBearerToken(registryHost, repository, credentials.Username, credentials.Password);
-            return await FetchDigest(registryHost, repository, tag, token);
+            var token = await GetBearerToken(repository, credentials.Username, credentials.Password);
+            return await FetchDigest(repository, tag, token);
         }
         catch (Exception ex) when (hasCredentials)
         {
             logger.LogWarning("Credentialed registry check failed for {Image}, retrying anonymously: {Message}",
                 baseImageName, ex.Message);
-            var token = await GetBearerToken(registryHost, repository, null, null);
-            return await FetchDigest(registryHost, repository, tag, token);
+            var token = await GetBearerToken(repository, null, null);
+            return await FetchDigest(repository, tag, token);
         }
     }
 
-    // Returns (registryHost, repository) parsed from a base image name (no tag).
-    // e.g. "ghcr.io/home-assistant/home-assistant" → ("ghcr.io", "home-assistant/home-assistant")
-    //      "neosmemo/memos"                         → ("registry-1.docker.io", "neosmemo/memos")
-    //      "nginx"                                  → ("registry-1.docker.io", "library/nginx")
-    private static (string registryHost, string repository) ParseImageName(string baseImageName)
-    {
-        var parts = baseImageName.Split('/');
-
-        if (parts.Length > 1 && (parts[0].Contains('.') || parts[0].Contains(':')))
-            return (parts[0], string.Join("/", parts.Skip(1)));
-
-        // Docker Hub — single-segment names are official "library" images
-        var repository = parts.Length == 1 ? $"library/{baseImageName}" : baseImageName;
-        return (DockerHubRegistry, repository);
-    }
-
-    private async Task<string?> GetBearerToken(string registryHost, string repository,
-        string? username, string? password)
+    private async Task<string?> GetBearerToken(RepositoryReference repository, string? username, string? password)
     {
         string realm, service;
 
-        if (registryHost == DockerHubRegistry)
+        if (repository.IsDockerHub)
         {
             realm = DockerHubAuthRealm;
             service = DockerHubService;
         }
         else
         {
-            (realm, service) = await DiscoverAuthEndpoint(registryHost);
+            (realm, service) = await DiscoverAuthEndpoint(repository.ApiHost);
 
             if (string.IsNullOrEmpty(realm))
                 return null; // Registry requires no auth
         }
 
-        var scope = $"repository:{repository}:pull";
+        var scope = $"repository:{repository.Path}:pull";
         var tokenUrl = $"{realm}?service={Uri.EscapeDataString(service)}&scope={Uri.EscapeDataString(scope)}";
 
         var client = httpClientFactory.CreateClient();
@@ -126,10 +109,11 @@ public class RegistryHelper(ILogger<RegistryHelper> logger, IHttpClientFactory h
         return (realm, service);
     }
 
-    private async Task<string?> FetchDigest(string registryHost, string repository, string tag, string? token)
+    private async Task<string> FetchDigest(RepositoryReference repository, string tag, string? token)
     {
         var client = httpClientFactory.CreateClient();
-        var manifestUrl = $"https://{registryHost}/v2/{repository}/manifests/{tag}";
+        var registryHost = repository.ApiHost;
+        var manifestUrl = $"https://{registryHost}/v2/{repository.Path}/manifests/{tag}";
 
         using var headRequest = CreateManifestRequest(HttpMethod.Head, manifestUrl, token);
         using var headResponse = await client.SendAsync(headRequest, HttpCompletionOption.ResponseHeadersRead);
@@ -137,7 +121,7 @@ public class RegistryHelper(ILogger<RegistryHelper> logger, IHttpClientFactory h
         if (headResponse.IsSuccessStatusCode)
         {
             if (TryExtractDigest(headResponse, out var headDigest))
-                return headDigest;
+                return headDigest!;
 
             logger.LogDebug(
                 "HEAD manifest response for {Registry}/{Repository}:{Tag} omitted Docker-Content-Digest; falling back to GET",
@@ -158,7 +142,22 @@ public class RegistryHelper(ILogger<RegistryHelper> logger, IHttpClientFactory h
         using var getResponse = await client.SendAsync(getRequest, HttpCompletionOption.ResponseHeadersRead);
         getResponse.EnsureSuccessStatusCode();
 
-        return TryExtractDigest(getResponse, out var fallbackDigest) ? fallbackDigest : null;
+        if (TryExtractDigest(getResponse, out var getDigest))
+            return getDigest!;
+
+        // Without a digest header the body must be a manifest, otherwise this host is not a registry
+        // (e.g. a website answering 200 with an HTML page)
+        var mediaType = getResponse.Content.Headers.ContentType?.MediaType;
+        if (mediaType is null || !ManifestMediaTypes.Contains(mediaType, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"{registryHost} did not return an image manifest for {repository.Path}:{tag} " +
+                $"(Content-Type: {mediaType ?? "none"}); it may not be a container registry");
+        }
+
+        // The digest header is optional; a manifest's digest is by definition the SHA-256 of its bytes
+        var manifestBytes = await getResponse.Content.ReadAsByteArrayAsync();
+        return $"sha256:{Convert.ToHexStringLower(SHA256.HashData(manifestBytes))}";
     }
 
     private static HttpRequestMessage CreateManifestRequest(HttpMethod method, string url, string? token)

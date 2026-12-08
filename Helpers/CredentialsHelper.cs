@@ -19,21 +19,9 @@ public class CredentialsHelper(ILogger<CredentialsHelper> logger)
 
     public virtual async Task<AuthConfig> FetchCredentials(string baseImageName)
     {
-        var parts = baseImageName.Split('/');
-
-        string registryServerAddress;
-        string[] lookupKeys;
-
-        if (parts.Length > 1 && (parts[0].Contains('.') || parts[0].Contains(':')))
-        {
-            registryServerAddress = parts[0];
-            lookupKeys = [registryServerAddress];
-        }
-        else
-        {
-            registryServerAddress = "docker.io";
-            lookupKeys = DockerHubKeys;
-        }
+        var repository = RepositoryReference.Parse(baseImageName);
+        var registryServerAddress = repository.Registry;
+        string[] lookupKeys = repository.IsDockerHub ? DockerHubKeys : [registryServerAddress];
 
         if (!File.Exists(_credentialsPath))
         {
