@@ -31,7 +31,7 @@ Built with .NET 10, MobySync is designed to be a "set-and-forget" solution for k
 4. **Container Replacement & Multi-Network Preservation:**
    - Cleans up any stale `<name>-backup` container, renames the running container to `<name>-backup`, and stops it.
    - Creates and starts the replacement container with the exact same configuration and all primary and secondary network attachments preserved.
-   - **Health & Stability Verification:** If the container defines a Docker `HEALTHCHECK`, waits for it to report `healthy` (default `60s` timeout via `HEALTHCHECK_TIMEOUT_SECONDS`); otherwise monitors process stability (PID, exit codes, and restart counts) for the stability window (default `30s` via `STABILITY_WINDOW_SECONDS`).
+   - **Health & Stability Verification:** If the container defines a Docker `HEALTHCHECK`, waits for it to report `healthy`, for as long as Docker can take to reach a verdict given that container's own `interval`, `timeout`, `retries` and `start_period` (at least `60s`; a fixed value can be set with `HEALTHCHECK_TIMEOUT_SECONDS`); otherwise monitors process stability (PID, exit codes, and restart counts) for the stability window (default `30s` via `STABILITY_WINDOW_SECONDS`).
 5. **Finalization & Self-Update:** On group success, the `<name>-backup` containers are removed (and old images are pruned if `PRUNE_IMAGES=true`). On failure, MobySync automatically performs a reverse (LIFO) rollback of the current group. At the end of the cycle (when `SELF_UPDATE=true`), it checks its own image and spawns an ephemeral `mobysync-self-updater` container to safely swap MobySync itself.
 
 ---
@@ -47,7 +47,7 @@ Built with .NET 10, MobySync is designed to be a "set-and-forget" solution for k
 | `UPDATE_MINUTE` | Minute of the hour to run updates (0-59) | `30` |
 | `TZ` | Timezone for the update schedule (e.g., `Europe/London`) | `UTC` |
 | `STABILITY_WINDOW_SECONDS` | Seconds to monitor process stability (PID/restarts) for containers without a `HEALTHCHECK` | `30` |
-| `HEALTHCHECK_TIMEOUT_SECONDS` | Maximum seconds to wait for containers with a Docker `HEALTHCHECK` to report `healthy` | `60` |
+| `HEALTHCHECK_TIMEOUT_SECONDS` | Fixed number of seconds to wait for every container with a Docker `HEALTHCHECK` to report `healthy`. When unset, each container gets `start_period + (retries + 1) × (interval + timeout)` from its own `HEALTHCHECK`, with a 60s minimum | derived |
 | `PRUNE_IMAGES` | Set to `true` to remove old images after updates | `false` |
 | `SELF_UPDATE` | Set to `false` to disable MobySync from updating itself | `true` |
 | `EXCLUDED_CONTAINERS`| Comma-separated list of container names to ignore | - |

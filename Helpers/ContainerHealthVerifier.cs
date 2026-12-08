@@ -3,13 +3,43 @@ using Docker.DotNet.Models;
 
 namespace MobySync.Helpers;
 
+/// <param name="healthCheckTimeoutOverride">
+/// Fixed time to wait for a HEALTHCHECK verdict. When null, it is derived from each container's own HEALTHCHECK.
+/// </param>
+/// <param name="minimumHealthCheckTimeout">Lower bound for the derived timeout; defaults to <see cref="DefaultMinimumHealthCheckTimeout"/>.</param>
 public class ContainerHealthVerifier(
     IDockerClient dockerClient,
     ILogger logger,
     TimeSpan stabilityWindow,
-    TimeSpan healthCheckTimeout,
-    TimeSpan pollInterval)
+    TimeSpan? healthCheckTimeoutOverride,
+    TimeSpan pollInterval,
+    TimeSpan? minimumHealthCheckTimeout = null)
 {
+    public static readonly TimeSpan DefaultMinimumHealthCheckTimeout = TimeSpan.FromSeconds(60);
+
+    // Docker's values for HEALTHCHECK options that are unset (or zero)
+    private static readonly TimeSpan DockerDefaultInterval = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan DockerDefaultTimeout = TimeSpan.FromSeconds(30);
+    private const long DockerDefaultRetries = 3;
+
+    /// <summary>
+    /// The longest Docker can take to report healthy or unhealthy: failures during the start period don't count,
+    /// then it takes <c>Retries</c> consecutive failures, each a probe (up to <c>Timeout</c>) followed by
+    /// <c>Interval</c>. One extra cycle is added as slack, and the result is never below <paramref name="minimum"/>.
+    /// </summary>
+    public static TimeSpan CalculateHealthCheckTimeout(HealthcheckConfig? healthcheck, TimeSpan minimum)
+    {
+        var interval = Positive(healthcheck?.Interval) ?? DockerDefaultInterval;
+        var timeout = Positive(healthcheck?.Timeout) ?? DockerDefaultTimeout;
+        var startPeriod = Positive(healthcheck?.StartPeriod) ?? TimeSpan.Zero;
+        var retries = healthcheck?.Retries is > 0 ? healthcheck.Retries.Value : DockerDefaultRetries;
+
+        var verdictDeadline = startPeriod + (interval + timeout) * (retries + 1);
+        return verdictDeadline > minimum ? verdictDeadline : minimum;
+
+        static TimeSpan? Positive(TimeSpan? value) => value > TimeSpan.Zero ? value : null;
+    }
+
     public async Task VerifyContainerStartupAsync(string containerId, string containerName)
     {
         var initialInspect = await dockerClient.Containers.InspectContainerAsync(containerId);
@@ -22,10 +52,16 @@ public class ContainerHealthVerifier(
 
         if (hasHealthcheck)
         {
-            logger.LogInformation("Container {Container} defines a Docker HEALTHCHECK — monitoring health status (timeout: {Timeout}s)",
-                containerName, healthCheckTimeout.TotalSeconds);
+            var healthCheckTimeout = healthCheckTimeoutOverride
+                ?? CalculateHealthCheckTimeout(initialInspect.Config?.Healthcheck,
+                    minimumHealthCheckTimeout ?? DefaultMinimumHealthCheckTimeout);
 
-            await VerifyWithDockerHealthcheckAsync(containerId, containerName, initialInspect);
+            logger.LogInformation(
+                "Container {Container} defines a Docker HEALTHCHECK — monitoring health status (timeout: {Timeout:F0}s, {Source})",
+                containerName, healthCheckTimeout.TotalSeconds,
+                healthCheckTimeoutOverride is null ? "derived from its HEALTHCHECK" : "HEALTHCHECK_TIMEOUT_SECONDS");
+
+            await VerifyWithDockerHealthcheckAsync(containerId, containerName, initialInspect, healthCheckTimeout);
         }
         else
         {
@@ -39,7 +75,8 @@ public class ContainerHealthVerifier(
     private async Task VerifyWithDockerHealthcheckAsync(
         string containerId,
         string containerName,
-        ContainerInspectResponse currentInspect)
+        ContainerInspectResponse currentInspect,
+        TimeSpan healthCheckTimeout)
     {
         var initialPid = currentInspect.State?.Pid ?? 0;
         var initialStartedAt = currentInspect.State?.StartedAt;

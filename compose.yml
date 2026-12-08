@@ -30,8 +30,9 @@ services:
       SELF_UPDATE: "true"
       # Seconds to verify process stability (PID/restarts) for containers without a Docker HEALTHCHECK
       # STABILITY_WINDOW_SECONDS: 30
-      # Maximum seconds to wait for containers with a Docker HEALTHCHECK to report healthy
-      # HEALTHCHECK_TIMEOUT_SECONDS: 60
+      # Fixed seconds to wait for containers with a Docker HEALTHCHECK to report healthy. When unset (recommended),
+      # it is derived from each container's own HEALTHCHECK (interval, timeout, retries, start_period), min 60s
+      # HEALTHCHECK_TIMEOUT_SECONDS: 120
       # Optional: comma-separated tag overrides. Two formats:
       #   stack:service:tag  → matches a specific Compose service  (e.g. memos:memos:stable)
       #   image:tag          → matches any container using that image (e.g. neosmemo/memos:stable)
