@@ -2,14 +2,9 @@ using MobySync.Extensions;
 using MobySync.Filters;
 using MobySync.Helpers;
 using MobySync.Interfaces;
-using MobySync.Models;
 using MobySync.Services;
 
 var builder = WebApplication.CreateBuilder(args);
-
-builder.Configuration.AddJsonFile("appsettings-example.json", optional: true, reloadOnChange: false);
-builder.Configuration.AddJsonFile("appsettings.json", optional: true, reloadOnChange: false);
-builder.Configuration.AddEnvironmentVariables();
 
 // Register Services
 builder.Services.AddSingleton<DockerHelper>();
@@ -52,19 +47,10 @@ if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("API_KEY")))
     Environment.Exit(1);
 }
 
-var apiSection = app.Configuration.GetSection(nameof(ApiSection)).Get<ApiSection>();
-
-if (apiSection is null || string.IsNullOrEmpty(apiSection.Ip) || string.IsNullOrEmpty(apiSection.Port) || string.IsNullOrEmpty(apiSection.Scheme))
-{
-    app.Logger.LogCritical("ApiSection is missing or corrupted in appsettings.json, exiting...");
-    
-    Environment.Exit(1);
-}
-
 app.MapGet("/health", () => Results.Ok(new { status = "healthy" }));
 
 app.MapGroup("/api")
    .AddEndpointFilter<ApiKeyFilter>()
    .MapUpdaterEndpoints();
 
-app.Run($"{apiSection.Scheme}://{apiSection.Ip}:{apiSection.Port}");
+app.Run();

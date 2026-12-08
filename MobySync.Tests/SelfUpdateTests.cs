@@ -75,6 +75,8 @@ public class SelfUpdateTests
         Assert.Contains("DISCORD_WEBHOOK_URL=https://discord.example/webhook", updater.Env);
         Assert.Contains("WEBHOOK_URL=https://generic.example/webhook", updater.Env);
         Assert.Contains("TZ=Europe/Athens", updater.Env);
+        Assert.NotNull(updater.Healthcheck);
+        Assert.Equal(["NONE"], updater.Healthcheck.Test);
     }
 
     [Fact]

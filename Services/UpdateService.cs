@@ -4,21 +4,90 @@ namespace MobySync.Services;
 
 public class UpdateService(UpdateCoordinator updateCoordinator, ILogger<UpdateService> logger) : BackgroundService
 {
-    private int _updateHour = 23;
-    
-    private int _updateMinute = 30;
-    
+    public const int DefaultUpdateHour = 23;
+    public const int DefaultUpdateMinute = 30;
+
+    private int _updateHour = DefaultUpdateHour;
+    private int _updateMinute = DefaultUpdateMinute;
+
+    public static (int Hour, int Minute) ParseScheduleTime(string? rawHour, string? rawMinute, ILogger? logger = null)
+    {
+        int hour;
+        if (int.TryParse(rawHour, out var hourParsed) && hourParsed is >= 0 and <= 23)
+        {
+            hour = hourParsed;
+        }
+        else
+        {
+            hour = DefaultUpdateHour;
+            logger?.LogInformation("UPDATE_HOUR variable is missing or invalid (must be 0-23). Defaulting to {Hour}", hour);
+        }
+
+        int minute;
+        if (int.TryParse(rawMinute, out var minuteParsed) && minuteParsed is >= 0 and <= 59)
+        {
+            minute = minuteParsed;
+        }
+        else
+        {
+            minute = DefaultUpdateMinute;
+            logger?.LogInformation("UPDATE_MINUTE variable is missing or invalid (must be 0-59). Defaulting to {Minute}", minute);
+        }
+
+        return (hour, minute);
+    }
+
+    public static (DateTime ScheduledUtc, DateTime ScheduledLocal) CalculateNextRun(
+        DateTime utcNow,
+        int updateHour,
+        int updateMinute,
+        TimeZoneInfo timezone,
+        ILogger? logger = null)
+    {
+        var nowInTz = TimeZoneInfo.ConvertTimeFromUtc(utcNow, timezone);
+        var targetDate = nowInTz.Date;
+
+        var candidate = ResolveCandidate(targetDate);
+        if (candidate.Utc <= utcNow)
+        {
+            candidate = ResolveCandidate(targetDate.AddDays(1));
+        }
+
+        if (candidate.WasAdjusted)
+        {
+            logger?.LogWarning(
+                "Scheduled time {Original:yyyy-MM-dd HH:mm} falls within a DST transition gap in {Timezone}; adjusted to {Adjusted:yyyy-MM-dd HH:mm}",
+                candidate.Original, timezone.Id, candidate.Local);
+        }
+
+        return (candidate.Utc, candidate.Local);
+
+        (DateTime Utc, DateTime Local, DateTime Original, bool WasAdjusted) ResolveCandidate(DateTime date)
+        {
+            var original = new DateTime(date.Year, date.Month, date.Day, updateHour, updateMinute, 0, DateTimeKind.Unspecified);
+            var local = original;
+            var wasAdjusted = false;
+
+            if (timezone.IsInvalidTime(local))
+            {
+                wasAdjusted = true;
+                for (var i = 0; i < 180 && timezone.IsInvalidTime(local); i++)
+                {
+                    local = local.AddMinutes(1);
+                }
+            }
+
+            var utc = TimeZoneInfo.ConvertTimeToUtc(local, timezone);
+            return (utc, local, original, wasAdjusted);
+        }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken cancellationToken)
     {
-        if (int.TryParse(Environment.GetEnvironmentVariable("UPDATE_HOUR"), out var hourParsed))
-            _updateHour = hourParsed;
-        else
-            logger.LogInformation("UPDATE_HOUR variable is missing or invalid. Defaulting to {Hour}", _updateHour);
-
-        if (int.TryParse(Environment.GetEnvironmentVariable("UPDATE_MINUTE"), out var minuteParsed))
-            _updateMinute = minuteParsed;
-        else
-            logger.LogInformation("UPDATE_MINUTE variable is missing or invalid. Defaulting to {Minute}", _updateMinute);
+        (_updateHour, _updateMinute) = ParseScheduleTime(
+            Environment.GetEnvironmentVariable("UPDATE_HOUR"),
+            Environment.GetEnvironmentVariable("UPDATE_MINUTE"),
+            logger);
 
         var timezone = TimeZoneInfo.Local;
         var tzId = Environment.GetEnvironmentVariable("TZ");
@@ -48,16 +117,9 @@ public class UpdateService(UpdateCoordinator updateCoordinator, ILogger<UpdateSe
 
         while (!cancellationToken.IsCancellationRequested)
         {
-            nowInTz = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, timezone);
-
-            var scheduledInTz = new DateTime(nowInTz.Year, nowInTz.Month, nowInTz.Day, _updateHour, _updateMinute, 0, DateTimeKind.Unspecified);
-
-            if (nowInTz >= scheduledInTz)
-                scheduledInTz = scheduledInTz.AddDays(1);
+            var (scheduledUtc, scheduledInTz) = CalculateNextRun(DateTime.UtcNow, _updateHour, _updateMinute, timezone, logger);
 
             logger.LogInformation("Next update at {ScheduledTime:yyyy-MM-dd HH:mm} ({Timezone})", scheduledInTz, timezone.Id);
-
-            var scheduledUtc = TimeZoneInfo.ConvertTimeToUtc(scheduledInTz, timezone);
             updateCoordinator.SetNextScheduledRun(scheduledUtc, timezone.Id);
 
             var delay = scheduledUtc - DateTime.UtcNow;

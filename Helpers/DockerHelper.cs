@@ -616,7 +616,11 @@ public class DockerHelper
             Name = SelfUpdaterContainerName,
             Image = fullImage,
             Env = envList,
-            HostConfig = hostConfig
+            HostConfig = hostConfig,
+            Healthcheck = new HealthcheckConfig
+            {
+                Test = ["NONE"]
+            }
         };
 
         var createdHelper = await _dockerClient.Containers.CreateContainerAsync(createParams);

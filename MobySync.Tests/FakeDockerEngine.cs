@@ -28,6 +28,7 @@ public class SimulatedContainer
     public IDictionary<string, string> Labels { get; set; } = new Dictionary<string, string>();
     public IList<string> Env { get; set; } = new List<string>();
     public string Hostname { get; set; } = string.Empty;
+    public HealthcheckConfig? Healthcheck { get; set; }
     public HostConfig HostConfig { get; set; } = new();
     public IDictionary<string, EndpointSettings> Networks { get; set; } = new Dictionary<string, EndpointSettings>();
 }
@@ -184,7 +185,8 @@ public class ContainerOperationsProxy : DispatchProxy
                 Image = c.Image,
                 Env = new List<string>(c.Env),
                 Labels = new Dictionary<string, string>(c.Labels),
-                Hostname = c.Hostname
+                Hostname = c.Hostname,
+                Healthcheck = c.Healthcheck
             },
             HostConfig = c.HostConfig,
             NetworkSettings = new NetworkSettings
@@ -246,6 +248,7 @@ public class ContainerOperationsProxy : DispatchProxy
             ImageId = $"sha256:img-{parameters.Image}",
             Running = false,
             Hostname = hostname,
+            Healthcheck = parameters.Healthcheck,
             Env = parameters.Env ?? new List<string>(),
             Labels = parameters.Labels ?? new Dictionary<string, string>(),
             HostConfig = parameters.HostConfig ?? new HostConfig(),

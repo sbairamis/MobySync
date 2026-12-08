@@ -79,7 +79,7 @@ public class RegistryHelper(ILogger<RegistryHelper> logger, IHttpClientFactory h
         var tokenUrl = $"{realm}?service={Uri.EscapeDataString(service)}&scope={Uri.EscapeDataString(scope)}";
 
         var client = httpClientFactory.CreateClient();
-        var request = new HttpRequestMessage(HttpMethod.Get, tokenUrl);
+        using var request = new HttpRequestMessage(HttpMethod.Get, tokenUrl);
 
         if (!string.IsNullOrEmpty(username) && !string.IsNullOrEmpty(password))
         {
@@ -87,7 +87,7 @@ public class RegistryHelper(ILogger<RegistryHelper> logger, IHttpClientFactory h
             request.Headers.Authorization = new AuthenticationHeaderValue("Basic", encoded);
         }
 
-        var response = await client.SendAsync(request);
+        using var response = await client.SendAsync(request);
         response.EnsureSuccessStatusCode();
 
         var json = await response.Content.ReadFromJsonAsync<JsonElement>();
@@ -106,7 +106,7 @@ public class RegistryHelper(ILogger<RegistryHelper> logger, IHttpClientFactory h
     private async Task<(string realm, string service)> DiscoverAuthEndpoint(string registryHost)
     {
         var client = httpClientFactory.CreateClient();
-        var response = await client.GetAsync($"https://{registryHost}/v2/");
+        using var response = await client.GetAsync($"https://{registryHost}/v2/");
 
         if (response.StatusCode == HttpStatusCode.OK)
             return (string.Empty, string.Empty);
@@ -129,8 +129,41 @@ public class RegistryHelper(ILogger<RegistryHelper> logger, IHttpClientFactory h
     private async Task<string?> FetchDigest(string registryHost, string repository, string tag, string? token)
     {
         var client = httpClientFactory.CreateClient();
-        var request = new HttpRequestMessage(HttpMethod.Get,
-            $"https://{registryHost}/v2/{repository}/manifests/{tag}");
+        var manifestUrl = $"https://{registryHost}/v2/{repository}/manifests/{tag}";
+
+        using var headRequest = CreateManifestRequest(HttpMethod.Head, manifestUrl, token);
+        using var headResponse = await client.SendAsync(headRequest, HttpCompletionOption.ResponseHeadersRead);
+
+        if (headResponse.IsSuccessStatusCode)
+        {
+            if (TryExtractDigest(headResponse, out var headDigest))
+                return headDigest;
+
+            logger.LogDebug(
+                "HEAD manifest response for {Registry}/{Repository}:{Tag} omitted Docker-Content-Digest; falling back to GET",
+                registryHost, repository, tag);
+        }
+        else if (headResponse.StatusCode is HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented)
+        {
+            logger.LogDebug(
+                "HEAD manifest check returned {StatusCode} for {Registry}/{Repository}:{Tag}; falling back to GET",
+                (int)headResponse.StatusCode, registryHost, repository, tag);
+        }
+        else
+        {
+            headResponse.EnsureSuccessStatusCode();
+        }
+
+        using var getRequest = CreateManifestRequest(HttpMethod.Get, manifestUrl, token);
+        using var getResponse = await client.SendAsync(getRequest, HttpCompletionOption.ResponseHeadersRead);
+        getResponse.EnsureSuccessStatusCode();
+
+        return TryExtractDigest(getResponse, out var fallbackDigest) ? fallbackDigest : null;
+    }
+
+    private static HttpRequestMessage CreateManifestRequest(HttpMethod method, string url, string? token)
+    {
+        var request = new HttpRequestMessage(method, url);
 
         foreach (var mediaType in ManifestMediaTypes)
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(mediaType));
@@ -138,12 +171,16 @@ public class RegistryHelper(ILogger<RegistryHelper> logger, IHttpClientFactory h
         if (!string.IsNullOrEmpty(token))
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
-        var response = await client.SendAsync(request);
-        response.EnsureSuccessStatusCode();
+        return request;
+    }
 
-        return response.Headers.TryGetValues("Docker-Content-Digest", out var values)
+    private static bool TryExtractDigest(HttpResponseMessage response, out string? digest)
+    {
+        digest = response.Headers.TryGetValues("Docker-Content-Digest", out var values)
             ? values.FirstOrDefault()
             : null;
+
+        return !string.IsNullOrWhiteSpace(digest);
     }
 
     private static string ExtractHeaderParam(string header, string param)

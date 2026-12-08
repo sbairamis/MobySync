@@ -3,8 +3,18 @@ services:
     image: ghcr.io/sbairamis/mobysync:latest
     container_name: mobysync
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      # Needed only so container root can read a host user's 0600 ~/.docker/config.json mount
+      - DAC_READ_SEARCH
+    read_only: true
+    tmpfs:
+      - /tmp
     ports:
-      - "5080:5080"
+      - "8080:8080"
     environment:
       TZ: "Europe/Athens"
       API_KEY: "super-secret-key"

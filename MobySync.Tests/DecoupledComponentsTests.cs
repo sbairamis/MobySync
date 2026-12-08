@@ -2,6 +2,7 @@ using Docker.DotNet.Models;
 using Microsoft.Extensions.Logging.Abstractions;
 using MobySync.Helpers;
 using MobySync.Models;
+using MobySync.Services;
 
 namespace MobySync.Tests;
 
@@ -422,5 +423,61 @@ public class DecoupledComponentsTests
         Assert.Equal("db", state.Containers[oldDbId].Name);
         Assert.True(state.Containers[oldDbId].Running);
         Assert.DoesNotContain(state.Containers.Values, c => c.Name == "db-backup");
+    }
+
+    [Fact]
+    public void UpdateService_ParseScheduleTime_ValidatesBoundsAndFallsBackToDefaults()
+    {
+        Assert.Equal((0, 0), UpdateService.ParseScheduleTime("0", "0"));
+        Assert.Equal((23, 59), UpdateService.ParseScheduleTime("23", "59"));
+
+        Assert.Equal((UpdateService.DefaultUpdateHour, UpdateService.DefaultUpdateMinute),
+            UpdateService.ParseScheduleTime("-1", "60"));
+        Assert.Equal((UpdateService.DefaultUpdateHour, UpdateService.DefaultUpdateMinute),
+            UpdateService.ParseScheduleTime("24", "99"));
+        Assert.Equal((UpdateService.DefaultUpdateHour, UpdateService.DefaultUpdateMinute),
+            UpdateService.ParseScheduleTime(null, ""));
+        Assert.Equal((UpdateService.DefaultUpdateHour, 15),
+            UpdateService.ParseScheduleTime("abc", "15"));
+    }
+
+    [Fact]
+    public void UpdateService_CalculateNextRun_HandlesSpringForwardDstGapAndFallBackWithoutThrowing()
+    {
+        var athens = TimeZoneInfo.FindSystemTimeZoneById("Europe/Athens");
+
+        // Spring-forward Sunday 2026-03-29: 03:00 jumps to 04:00 (03:30 is invalid)
+        var beforeSpringGap = UpdateService.CalculateNextRun(
+            new DateTime(2026, 3, 29, 0, 0, 0, DateTimeKind.Utc),
+            3,
+            30,
+            athens);
+        Assert.Equal(new DateTime(2026, 3, 29, 4, 0, 0, DateTimeKind.Unspecified), beforeSpringGap.ScheduledLocal);
+        Assert.Equal(new DateTime(2026, 3, 29, 1, 0, 0, DateTimeKind.Utc), beforeSpringGap.ScheduledUtc);
+
+        var afterSpringGap = UpdateService.CalculateNextRun(
+            new DateTime(2026, 3, 29, 1, 0, 5, DateTimeKind.Utc),
+            3,
+            30,
+            athens);
+        Assert.Equal(new DateTime(2026, 3, 30, 3, 30, 0, DateTimeKind.Unspecified), afterSpringGap.ScheduledLocal);
+        Assert.Equal(new DateTime(2026, 3, 30, 0, 30, 0, DateTimeKind.Utc), afterSpringGap.ScheduledUtc);
+
+        // Fall-back Sunday 2026-10-25: 04:00 EEST jumps back to 03:00 EET (03:30 occurs twice)
+        var duringFallBackFirstPass = UpdateService.CalculateNextRun(
+            new DateTime(2026, 10, 25, 0, 40, 0, DateTimeKind.Utc),
+            3,
+            30,
+            athens);
+        Assert.Equal(new DateTime(2026, 10, 25, 3, 30, 0, DateTimeKind.Unspecified), duringFallBackFirstPass.ScheduledLocal);
+        Assert.Equal(new DateTime(2026, 10, 25, 1, 30, 0, DateTimeKind.Utc), duringFallBackFirstPass.ScheduledUtc);
+
+        var afterFallBackSecondPass = UpdateService.CalculateNextRun(
+            new DateTime(2026, 10, 25, 1, 30, 5, DateTimeKind.Utc),
+            3,
+            30,
+            athens);
+        Assert.Equal(new DateTime(2026, 10, 26, 3, 30, 0, DateTimeKind.Unspecified), afterFallBackSecondPass.ScheduledLocal);
+        Assert.Equal(new DateTime(2026, 10, 26, 1, 30, 0, DateTimeKind.Utc), afterFallBackSecondPass.ScheduledUtc);
     }
 }

@@ -76,8 +76,18 @@ services:
     image: ghcr.io/sbairamis/mobysync:latest
     container_name: mobysync
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      # Needed only so container root can read a host user's 0600 ~/.docker/config.json mount
+      - DAC_READ_SEARCH
+    read_only: true
+    tmpfs:
+      - /tmp
     ports:
-      - "5080:5080"
+      - "8080:8080"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       # Optional: mount Docker credentials for private registries
@@ -128,7 +138,7 @@ Unauthenticated endpoint used by container health checks to verify the service i
 
 **Example:**
 ```bash
-curl http://localhost:5080/health
+curl http://localhost:8080/health
 ```
 
 ### Get Status & History
@@ -146,7 +156,7 @@ Returns current coordinator state (`idle` or `running`), next scheduled run time
 
 **Example:**
 ```bash
-curl http://localhost:5080/api/status \
+curl http://localhost:8080/api/status \
   -H "X-API-KEY: super-secret-key"
 ```
 
@@ -165,7 +175,7 @@ Checks all monitored containers against their registries and reports which have 
 
 **Example:**
 ```bash
-curl -X POST http://localhost:5080/api/update/check \
+curl -X POST http://localhost:8080/api/update/check \
   -H "X-API-KEY: super-secret-key"
 ```
 
@@ -185,7 +195,7 @@ Instantly starts an update cycle across all monitored containers.
 
 **Example:**
 ```bash
-curl -X POST http://localhost:5080/api/update/trigger \
+curl -X POST http://localhost:8080/api/update/trigger \
   -H "X-API-KEY: super-secret-key"
 ```
 
@@ -207,7 +217,7 @@ Starts an update for a single monitored container (and, by default, its `com.mob
 
 **Example:**
 ```bash
-curl -X POST "http://localhost:5080/api/update/trigger/api?includeDependencies=true" \
+curl -X POST "http://localhost:8080/api/update/trigger/api?includeDependencies=true" \
   -H "X-API-KEY: super-secret-key"
 ```
 

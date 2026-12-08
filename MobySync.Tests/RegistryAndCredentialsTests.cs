@@ -84,6 +84,7 @@ public class RegistryAndCredentialsTests
         Assert.Null(tokenReq.Authorization);
 
         var manifestReq = handler.Requests[1];
+        Assert.Equal(HttpMethod.Head, manifestReq.Method);
         Assert.Equal("https://registry-1.docker.io/v2/library/nginx/manifests/latest", manifestReq.Url);
         Assert.Equal("Bearer", manifestReq.Authorization?.Scheme);
         Assert.Equal("dockerhub-jwt", manifestReq.Authorization?.Parameter);
@@ -207,6 +208,83 @@ public class RegistryAndCredentialsTests
         Assert.Null(handler.Requests[1].Authorization);
         Assert.Equal("Bearer", handler.Requests[2].Authorization?.Scheme);
         Assert.Equal("anon-token", handler.Requests[2].Authorization?.Parameter);
+    }
+
+    [Fact]
+    public async Task GetManifestDigest_WhenHeadOmitsDigestHeader_FallsBackToGet()
+    {
+        var handler = new RecordingHttpMessageHandler(req =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.StartsWith("https://auth.docker.io/token", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"token":"dockerhub-jwt"}""", Encoding.UTF8, "application/json")
+                };
+            }
+
+            if (url == "https://registry-1.docker.io/v2/library/alpine/manifests/latest")
+            {
+                if (req.Method == HttpMethod.Head)
+                    return new HttpResponseMessage(HttpStatusCode.OK);
+
+                if (req.Method == HttpMethod.Get)
+                {
+                    var resp = new HttpResponseMessage(HttpStatusCode.OK);
+                    resp.Headers.TryAddWithoutValidation("Docker-Content-Digest", "sha256:alpine-get-digest");
+                    return resp;
+                }
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var helper = new RegistryHelper(NullLogger<RegistryHelper>.Instance, new StubHttpClientFactory(handler));
+
+        var digest = await helper.GetManifestDigest("alpine", "latest", new AuthConfig());
+
+        Assert.Equal("sha256:alpine-get-digest", digest);
+        Assert.Equal(3, handler.Requests.Count);
+        Assert.Equal(HttpMethod.Get, handler.Requests[0].Method);
+        Assert.Equal(HttpMethod.Head, handler.Requests[1].Method);
+        Assert.Equal(HttpMethod.Get, handler.Requests[2].Method);
+    }
+
+    [Fact]
+    public async Task GetManifestDigest_WhenHeadReturnsMethodNotAllowed_FallsBackToGet()
+    {
+        var handler = new RecordingHttpMessageHandler(req =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url == "https://local.registry:5000/v2/")
+                return new HttpResponseMessage(HttpStatusCode.OK);
+
+            if (url == "https://local.registry:5000/v2/team/service/manifests/latest")
+            {
+                if (req.Method == HttpMethod.Head)
+                    return new HttpResponseMessage(HttpStatusCode.MethodNotAllowed);
+
+                if (req.Method == HttpMethod.Get)
+                {
+                    var resp = new HttpResponseMessage(HttpStatusCode.OK);
+                    resp.Headers.TryAddWithoutValidation("Docker-Content-Digest", "sha256:fallback-digest");
+                    return resp;
+                }
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var helper = new RegistryHelper(NullLogger<RegistryHelper>.Instance, new StubHttpClientFactory(handler));
+
+        var digest = await helper.GetManifestDigest("local.registry:5000/team/service", "latest", new AuthConfig());
+
+        Assert.Equal("sha256:fallback-digest", digest);
+        Assert.Equal(3, handler.Requests.Count);
+        Assert.Equal(HttpMethod.Get, handler.Requests[0].Method);
+        Assert.Equal(HttpMethod.Head, handler.Requests[1].Method);
+        Assert.Equal(HttpMethod.Get, handler.Requests[2].Method);
     }
 
     [Fact]
