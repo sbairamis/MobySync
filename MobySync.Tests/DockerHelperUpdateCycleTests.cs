@@ -375,7 +375,7 @@ public class DockerHelperUpdateCycleTests
 
             Assert.Equal(3, summary.Successes.Count);
             Assert.Empty(summary.Rollbacks);
-            Assert.DoesNotContain(state.Containers.Values, c => c.Name.EndsWith("-backup", StringComparison.Ordinal));
+            Assert.DoesNotContain(state.Containers.Values, c => c.Name.EndsWith("-mobysync-backup", StringComparison.Ordinal));
 
             var dbCreateIdx = state.OperationLog.IndexOf("create:db:postgres:latest");
             var apiCreateIdx = state.OperationLog.IndexOf("create:api:myorg/api:latest");
@@ -477,9 +477,9 @@ public class DockerHelperUpdateCycleTests
             Assert.True(state.Containers[originalDbId].Networks.ContainsKey("backend"));
 
             // Verify LIFO rollback order: web -> api -> db
-            var webRestoreIdx = state.OperationLog.IndexOf("rename:web-backup->web");
-            var apiRestoreIdx = state.OperationLog.IndexOf("rename:api-backup->api");
-            var dbRestoreIdx = state.OperationLog.IndexOf("rename:db-backup->db");
+            var webRestoreIdx = state.OperationLog.IndexOf("rename:web-mobysync-backup->web");
+            var apiRestoreIdx = state.OperationLog.IndexOf("rename:api-mobysync-backup->api");
+            var dbRestoreIdx = state.OperationLog.IndexOf("rename:db-mobysync-backup->db");
 
             Assert.True(webRestoreIdx >= 0 && apiRestoreIdx > webRestoreIdx && dbRestoreIdx > apiRestoreIdx,
                 $"Expected reverse rollback order web -> api -> db, got log: {string.Join(", ", state.OperationLog)}");
@@ -817,7 +817,7 @@ public class DockerHelperUpdateCycleTests
             state.Containers["redis-backup-id"] = new SimulatedContainer
             {
                 Id = "redis-backup-id",
-                Name = "redis-backup",
+                Name = "redis-mobysync-backup",
                 Image = "redis:latest",
                 ImageId = "sha256:redis-old",
                 Running = false
@@ -835,7 +835,7 @@ public class DockerHelperUpdateCycleTests
             Assert.Equal("redis", state.Containers["redis-backup-id"].Name);
             Assert.True(state.Containers["redis-backup-id"].Running);
             Assert.Contains("redis", summary.UpToDate);
-            Assert.Contains("rename:redis-backup->redis", state.OperationLog);
+            Assert.Contains("rename:redis-mobysync-backup->redis", state.OperationLog);
             Assert.Contains("start:redis", state.OperationLog);
         }
         finally
@@ -860,7 +860,7 @@ public class DockerHelperUpdateCycleTests
             state.Containers["redis-backup-id"] = new SimulatedContainer
             {
                 Id = "redis-backup-id",
-                Name = "redis-backup",
+                Name = "redis-mobysync-backup",
                 Image = "redis:latest",
                 ImageId = "sha256:redis-old",
                 Running = false
@@ -870,7 +870,7 @@ public class DockerHelperUpdateCycleTests
             var checkSummary = await helper.CheckForAvailableUpdates();
 
             Assert.False(checkSummary.HasUpdates);
-            Assert.Equal("redis-backup", state.Containers["redis-backup-id"].Name);
+            Assert.Equal("redis-mobysync-backup", state.Containers["redis-backup-id"].Name);
             Assert.False(state.Containers["redis-backup-id"].Running);
             Assert.Empty(state.OperationLog);
         }
@@ -946,7 +946,7 @@ public class DockerHelperUpdateCycleTests
         var prevExcluded = Environment.GetEnvironmentVariable("EXCLUDED_CONTAINERS");
         var prevOverrides = Environment.GetEnvironmentVariable("IMAGE_TAG_OVERRIDES");
 
-        Environment.SetEnvironmentVariable("EXCLUDED_CONTAINERS", "postgres-backup");
+        Environment.SetEnvironmentVariable("EXCLUDED_CONTAINERS", "postgres");
         Environment.SetEnvironmentVariable("IMAGE_TAG_OVERRIDES", "");
 
         try
@@ -956,7 +956,7 @@ public class DockerHelperUpdateCycleTests
             state.Containers["pg-backup-id"] = new SimulatedContainer
             {
                 Id = "pg-backup-id",
-                Name = "postgres-backup",
+                Name = "postgres-mobysync-backup",
                 Image = "postgres:latest",
                 ImageId = "sha256:pg-old",
                 Running = false
@@ -965,7 +965,7 @@ public class DockerHelperUpdateCycleTests
             var helper = CreateHelper(state, new FakeRegistryHelper(new Dictionary<string, string?>()));
             await helper.CheckForImageUpdates();
 
-            Assert.Equal("postgres-backup", state.Containers["pg-backup-id"].Name);
+            Assert.Equal("postgres-mobysync-backup", state.Containers["pg-backup-id"].Name);
             Assert.False(state.Containers["pg-backup-id"].Running);
             Assert.Empty(state.OperationLog);
         }
@@ -1001,7 +1001,7 @@ public class DockerHelperUpdateCycleTests
             state.Containers["redis-old-backup-id"] = new SimulatedContainer
             {
                 Id = "redis-old-backup-id",
-                Name = "redis-backup",
+                Name = "redis-mobysync-backup",
                 Image = "redis:latest",
                 ImageId = "sha256:redis-old",
                 Running = false
@@ -1018,7 +1018,7 @@ public class DockerHelperUpdateCycleTests
             Assert.Contains("redis", summary.UpToDate);
             Assert.True(state.Containers["redis-live-id"].Running);
             Assert.False(state.Containers["redis-old-backup-id"].Running);
-            Assert.Equal("redis-backup", state.Containers["redis-old-backup-id"].Name);
+            Assert.Equal("redis-mobysync-backup", state.Containers["redis-old-backup-id"].Name);
             Assert.Empty(state.OperationLog);
         }
         finally

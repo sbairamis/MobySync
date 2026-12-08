@@ -10,6 +10,32 @@ public class ContainerSwapper(
     ContainerHealthVerifier healthVerifier,
     ILogger logger)
 {
+    /// <summary>
+    /// Suffix for the containers MobySync renames during a swap. It is namespaced so that only containers
+    /// MobySync created are ever recovered, removed, or treated as a backup: users commonly run their own
+    /// "&lt;name&gt;-backup" containers (backup sidecars, one-shot backup jobs).
+    /// </summary>
+    public const string BackupSuffix = "-mobysync-backup";
+
+    public static string GetBackupName(string originalName) => originalName + BackupSuffix;
+
+    public static bool IsBackupName(string? containerName) =>
+        TryGetOriginalName(containerName, out _);
+
+    public static bool TryGetOriginalName(string? backupName, out string originalName)
+    {
+        originalName = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(backupName)
+            || !backupName.EndsWith(BackupSuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        originalName = backupName[..^BackupSuffix.Length];
+        return !string.IsNullOrWhiteSpace(originalName);
+    }
+
     public async Task ReplaceContainerGroupAsync(
         IList<ContainerListResponse> containersForReplace,
         Func<ContainerListResponse, string, string> resolveTargetTag,
@@ -26,7 +52,7 @@ public class ContainerSwapper(
             var targetTag = resolveTargetTag(containerForUpdate, baseImageName);
             var newContainerId = string.Empty;
             var originalName = containerForUpdate.Names.First().Replace("/", "");
-            var backupName = $"{originalName}-backup";
+            var backupName = GetBackupName(originalName);
 
             try
             {
@@ -145,7 +171,7 @@ public class ContainerSwapper(
         }
 
         var originalName = containerConfiguration.Name.TrimStart('/');
-        var backupName = $"{originalName}-backup";
+        var backupName = GetBackupName(originalName);
         var fullImage = !string.IsNullOrWhiteSpace(targetImageOverride)
             ? targetImageOverride
             : (containerConfiguration.Config?.Image ?? "mobysync:latest");
@@ -232,33 +258,36 @@ public class ContainerSwapper(
     {
         var recoveredAny = false;
 
-        foreach (var container in allContainers)
+        foreach (var backup in allContainers)
         {
-            if (string.Equals(container.State, "running", StringComparison.OrdinalIgnoreCase))
-                continue;
+            var backupName = backup.Names.FirstOrDefault()?.TrimStart('/');
 
-            var backupName = container.Names.FirstOrDefault()?.TrimStart('/');
-            if (string.IsNullOrWhiteSpace(backupName)
-                || !backupName.EndsWith("-backup", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            var originalName = backupName[..^"-backup".Length];
-            if (string.IsNullOrWhiteSpace(originalName)
-                || excludedContainers.Contains(backupName)
+            // Only containers carrying MobySync's own suffix are backups; anything else belongs to the user
+            if (!TryGetOriginalName(backupName, out var originalName)
+                || excludedContainers.Contains(backupName!)
                 || excludedContainers.Contains(originalName))
             {
                 continue;
             }
 
             var primaryContainer = allContainers.FirstOrDefault(other =>
-                other.ID != container.ID &&
+                other.ID != backup.ID &&
                 other.Names.Any(n => string.Equals(n.TrimStart('/'), originalName, StringComparison.OrdinalIgnoreCase)));
 
-            if (primaryContainer is not null
-                && string.Equals(primaryContainer.State, "running", StringComparison.OrdinalIgnoreCase))
+            var backupRunning = IsRunning(backup);
+
+            if (primaryContainer is not null && IsRunning(primaryContainer))
             {
+                // The replacement is serving; a stopped backup is cleaned up by the next swap of this container.
+                // A running one (e.g. restarted by a restart policy after a daemon restart) is ambiguous: leave it.
+                if (backupRunning)
+                {
+                    logger.LogWarning(
+                        "Backup container {BackupName} is running alongside {OriginalName}. Leaving both untouched; " +
+                        "remove the backup manually once the primary is confirmed healthy",
+                        backupName, originalName);
+                }
+
                 continue;
             }
 
@@ -267,6 +296,7 @@ public class ContainerSwapper(
                 logger.LogWarning("Recovering orphaned backup container {BackupName} back to {OriginalName}",
                     backupName, originalName);
 
+                // A non-running primary is the unverified replacement from the interrupted swap
                 if (primaryContainer is not null)
                 {
                     await dockerClient.Containers.RemoveContainerAsync(
@@ -275,11 +305,16 @@ public class ContainerSwapper(
                 }
 
                 await dockerClient.Containers.RenameContainerAsync(
-                    container.ID,
+                    backup.ID,
                     new ContainerRenameParameters { NewName = originalName },
                     CancellationToken.None);
 
-                await dockerClient.Containers.StartContainerAsync(container.ID, new ContainerStartParameters());
+                // Interrupted between rename and stop: it never went down, so only the name needed restoring
+                if (!backupRunning)
+                {
+                    await dockerClient.Containers.StartContainerAsync(backup.ID, new ContainerStartParameters());
+                }
+
                 recoveredAny = true;
             }
             catch (Exception ex)
@@ -291,6 +326,9 @@ public class ContainerSwapper(
 
         return recoveredAny;
     }
+
+    private static bool IsRunning(ContainerListResponse container) =>
+        string.Equals(container.State, "running", StringComparison.OrdinalIgnoreCase);
 
     private async Task SwapSingleContainerAsync(
         ContainerInspectResponse containerConfiguration,

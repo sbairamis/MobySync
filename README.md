@@ -25,14 +25,18 @@ Built with .NET 10, MobySync is designed to be a "set-and-forget" solution for k
 
 ## How It Works
 
-1. **Discovery:** MobySync recovers any orphaned stopped `<name>-backup` containers left by a previously interrupted update, then scans all running containers (excluding `EXCLUDED_CONTAINERS` and handling itself separately at the end of the cycle). Containers with pinned semantic version tags (e.g., `1.2.3`, `v2.0.1`), locally built images, or `AutoRemove` (`--rm`) enabled are automatically skipped.
+1. **Discovery:** MobySync recovers any orphaned `<name>-mobysync-backup` containers left by a previously interrupted update, then scans all running containers (excluding `EXCLUDED_CONTAINERS` and handling itself separately at the end of the cycle). Containers with pinned semantic version tags (e.g., `1.2.3`, `v2.0.1`), locally built images, or `AutoRemove` (`--rm`) enabled are automatically skipped.
 2. **Dependency Mapping:** It partitions containers into isolated dependency groups and topologically sorts them via the `com.mobysync.depends-on` label to determine the safe update order.
 3. **Direct Registry Check & Pre-Pulling:** For each group, MobySync queries the remote registry directly for the latest manifest digest (`Docker-Content-Digest`) and pulls all updated images (respecting credentials) *before* stopping any running containers — minimizing downtime and safely aborting the group if a pull fails.
 4. **Container Replacement & Multi-Network Preservation:**
-   - Cleans up any stale `<name>-backup` container, renames the running container to `<name>-backup`, and stops it.
+   - Cleans up any stale `<name>-mobysync-backup` container, renames the running container to `<name>-mobysync-backup`, and stops it.
    - Creates and starts the replacement container with the exact same configuration and all primary and secondary network attachments preserved.
    - **Health & Stability Verification:** If the container defines a Docker `HEALTHCHECK`, waits for it to report `healthy` (default `60s` timeout via `HEALTHCHECK_TIMEOUT_SECONDS`); otherwise monitors process stability (PID, exit codes, and restart counts) for the stability window (default `30s` via `STABILITY_WINDOW_SECONDS`).
-5. **Finalization & Self-Update:** On group success, the `<name>-backup` containers are removed (and old images are pruned if `PRUNE_IMAGES=true`). On failure, MobySync automatically performs a reverse (LIFO) rollback of the current group. At the end of the cycle (when `SELF_UPDATE=true`), it checks its own image and spawns an ephemeral `mobysync-self-updater` container to safely swap MobySync itself.
+5. **Finalization & Self-Update:** On group success, the `<name>-mobysync-backup` containers are removed (and old images are pruned if `PRUNE_IMAGES=true`). On failure, MobySync automatically performs a reverse (LIFO) rollback of the current group. At the end of the cycle (when `SELF_UPDATE=true`), it checks its own image and spawns an ephemeral `mobysync-self-updater` container to safely swap MobySync itself.
+
+> **Backup containers:** MobySync only ever recovers, removes, or skips containers ending in `-mobysync-backup`, which it creates itself. Your own containers named `<something>-backup` (backup sidecars, one-shot backup jobs) are treated like any other container.
+>
+> **Upgrading from v2.0.0 or earlier:** older versions named backups `<name>-backup`. These are no longer recovered automatically. If an update was interrupted before you upgraded, check `docker ps -a` for a stopped `<name>-backup` with no running `<name>`, and restore it by hand (`docker rename <name>-backup <name> && docker start <name>`).
 
 ---
 
