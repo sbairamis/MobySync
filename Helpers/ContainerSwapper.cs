@@ -377,6 +377,14 @@ public class ContainerSwapper(
         createParams.NetworkingConfig = primaryNetworkingConfig;
         createParams.Name = originalName;
 
+        if (createParams.HostConfig is not null)
+        {
+            var keptVolumes = AnonymousVolumes.Preserve(createParams.HostConfig, containerConfiguration.Mounts);
+
+            if (keptVolumes.Count > 0)
+                logger.LogInformation("Keeping the anonymous volumes of {Container} at {Paths}", originalName, string.Join(", ", keptVolumes));
+        }
+
         // Rename and stop the old container to avoid name/port conflicts
         await dockerClient.Containers.RenameContainerAsync(
             containerConfiguration.ID,

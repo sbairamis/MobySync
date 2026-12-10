@@ -35,6 +35,7 @@ public class SimulatedContainer
     public string? User { get; set; }
     public string? StopSignal { get; set; }
     public HostConfig HostConfig { get; set; } = new();
+    public IList<MountPoint> Mounts { get; set; } = new List<MountPoint>();
     public IDictionary<string, EndpointSettings> Networks { get; set; } = new Dictionary<string, EndpointSettings>();
 }
 
@@ -210,6 +211,7 @@ public class ContainerOperationsProxy : DispatchProxy
                 StopSignal = c.StopSignal
             },
             HostConfig = c.HostConfig,
+            Mounts = c.Mounts,
             NetworkSettings = new NetworkSettings
             {
                 Networks = c.Networks
