@@ -53,8 +53,22 @@ public class ImageTagResolver
     public static bool IsPinnedVersionTag(string tag) =>
         Regex.IsMatch(tag, @"^v?\d+(\.\d+)+$");
 
+    /// <summary>
+    /// True for a reference pinned to one exact image by digest ("nginx@sha256:..." or "nginx:1.27@sha256:..."):
+    /// there is nothing to follow, the user chose that image.
+    /// </summary>
+    public static bool IsPinnedByDigest(string image) => image.Contains('@');
+
+    // The part of a reference before "@digest": "nginx:1.27@sha256:..." -> "nginx:1.27"
+    private static string WithoutDigest(string image)
+    {
+        var at = image.IndexOf('@');
+        return at < 0 ? image : image[..at];
+    }
+
     public static string? ExtractTagFromImage(string imageFullPath)
     {
+        imageFullPath = WithoutDigest(imageFullPath);
         var lastColonIndex = imageFullPath.LastIndexOf(':');
         var lastSlashIndex = imageFullPath.LastIndexOf('/');
 
@@ -66,6 +80,7 @@ public class ImageTagResolver
 
     public static string FetchBaseImageName(string imageFullPath)
     {
+        imageFullPath = WithoutDigest(imageFullPath);
         var lastColonIndex = imageFullPath.LastIndexOf(':');
         var lastSlashIndex = imageFullPath.LastIndexOf('/');
 
