@@ -64,6 +64,9 @@ public class SimulatedDockerState
     public List<string> OperationLog { get; } = [];
     public bool PruneCalled { get; set; }
 
+    /// <summary>The daemon's registry settings, as GetSystemInfoAsync reports them.</summary>
+    public ServiceConfig? RegistryConfig { get; set; }
+
     /// <summary>
     /// Optional hook to simulate a newly created container crashing after StartContainerAsync.
     /// </summary>
@@ -112,11 +115,15 @@ public class SimulatedDockerState
         var networksProxy = DispatchProxy.Create<INetworkOperations, NetworkOperationsProxy>();
         ((NetworkOperationsProxy)(object)networksProxy).State = this;
 
+        var systemProxy = DispatchProxy.Create<ISystemOperations, SystemOperationsProxy>();
+        ((SystemOperationsProxy)(object)systemProxy).State = this;
+
         var clientProxy = DispatchProxy.Create<IDockerClient, DockerClientProxy>();
         var clientImpl = (DockerClientProxy)(object)clientProxy;
         clientImpl.Containers = containersProxy;
         clientImpl.Images = imagesProxy;
         clientImpl.Networks = networksProxy;
+        clientImpl.System = systemProxy;
 
         return clientProxy;
     }
@@ -129,6 +136,7 @@ public class DockerClientProxy : DispatchProxy
     public IContainerOperations Containers { get; set; } = null!;
     public IImageOperations Images { get; set; } = null!;
     public INetworkOperations Networks { get; set; } = null!;
+    public ISystemOperations System { get; set; } = null!;
 
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
@@ -137,6 +145,7 @@ public class DockerClientProxy : DispatchProxy
             "get_Containers" => Containers,
             "get_Images" => Images,
             "get_Networks" => Networks,
+            "get_System" => System,
             "Dispose" => null,
             _ => throw new NotImplementedException($"IDockerClient.{targetMethod?.Name} is not implemented in proxy.")
         };
@@ -427,6 +436,20 @@ public class NetworkOperationsProxy : DispatchProxy
     }
 }
 
+public class SystemOperationsProxy : DispatchProxy
+{
+    public SimulatedDockerState State { get; set; } = null!;
+
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+    {
+        return targetMethod?.Name switch
+        {
+            nameof(ISystemOperations.GetSystemInfoAsync) => Task.FromResult(new SystemInfoResponse { RegistryConfig = State.RegistryConfig }),
+            _ => throw new NotImplementedException($"ISystemOperations.{targetMethod?.Name} is not implemented in proxy.")
+        };
+    }
+}
+
 public class FakeCredentialsHelper() : CredentialsHelper(NullLogger<CredentialsHelper>.Instance)
 {
     public Dictionary<string, AuthConfig> CredentialsByImage { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -440,8 +463,14 @@ public class FakeRegistryHelper(Dictionary<string, string?> remoteDigests)
 {
     public Func<string, string, AuthConfig, Task<string>>? OnGetManifestDigest { get; set; }
 
-    public override Task<string> GetManifestDigest(string baseImageName, string tag, AuthConfig credentials)
+    /// <summary>The insecureRegistry flag each check was made with, by "image:tag".</summary>
+    public Dictionary<string, bool> InsecureFlags { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public override Task<string> GetManifestDigest(string baseImageName, string tag, AuthConfig credentials,
+        bool insecureRegistry = false)
     {
+        InsecureFlags[$"{baseImageName}:{tag}"] = insecureRegistry;
+
         if (OnGetManifestDigest is not null)
         {
             return OnGetManifestDigest(baseImageName, tag, credentials);

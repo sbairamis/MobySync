@@ -14,7 +14,7 @@ Built with .NET 10, MobySync is designed to be a "set-and-forget" solution for k
 - **Dependency Awareness:** Respects container dependencies (via labels) to ensure services update in the correct order (e.g., Database before Web App).
 - **Automated Self-Update:** Checks its own image at the end of each cycle and spawns an ephemeral `mobysync-self-updater` helper container to safely replace and health-check MobySync itself.
 - **Flexible Scheduling:** Define exactly when updates should occur using Cron-like hour/minute settings and Timezone support.
-- **Registry Support:** Queries Docker V2 / OCI registries directly and handles private registries using your existing Docker `config.json`.
+- **Registry Support:** Queries Docker V2 / OCI registries directly and handles private registries using your existing Docker `config.json`, including self-hosted registries with Basic authentication or plain HTTP (see [Private Registries](#private-registries)).
 - **Smart Tag Tracking:** Track specific tags (`latest`, `stable`, etc.) per container while automatically skipping pinned numeric versions, images pinned by digest and locally built images.
 - **Rich Notifications:** Native support for Discord webhooks and generic JSON webhooks for startup, start-of-cycle, and detailed summaries.
 - **Housekeeping:** Optional automatic pruning of old images after a successful update cycle.
@@ -109,6 +109,12 @@ services:
 ---
 
 ## Advanced Configuration
+
+### Private Registries
+MobySync reads registry credentials from the Docker `config.json` mounted at `/app/creds/config.json`, and supports registries that use token authentication (Docker Hub, GHCR, GitLab, Harbor…) as well as HTTP Basic authentication (a self-hosted `registry:2` with an `htpasswd` file).
+
+- **Credential helpers:** credentials kept by a credential helper (`credsStore` or `credHelpers` in `config.json`, the default with Docker Desktop and on macOS/Windows) are not in the file, so MobySync cannot use them and checks those registries anonymously, with a warning. Log in with a separate configuration that keeps them in the file, `docker --config ~/.docker-mobysync login <registry>`, and mount `~/.docker-mobysync/config.json` instead.
+- **Plain-HTTP and self-signed registries:** MobySync follows the Docker daemon's own `insecure-registries` setting. A registry the daemon treats as insecure is checked the way the daemon pulls from it: over HTTPS without verifying its certificate, then over plain HTTP. Every other registry is only ever checked over verified HTTPS.
 
 ### Tag Overrides
 You can override tags globally or for specific docker-compose services using the `IMAGE_TAG_OVERRIDES` environment variable. 

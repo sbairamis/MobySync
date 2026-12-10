@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using MobySync.Models;
@@ -8,6 +9,9 @@ namespace MobySync.Helpers;
 public class CredentialsHelper(ILogger<CredentialsHelper> logger)
 {
     private readonly string _credentialsPath = Path.Combine("/app", "creds", "config.json");
+
+    // Registries already warned about, so an unusable entry is reported once rather than on every check
+    private readonly ConcurrentDictionary<string, bool> _warnedRegistries = new(StringComparer.OrdinalIgnoreCase);
 
     // Docker Hub credentials can be stored under several keys depending on which tool wrote config.json.
     private static readonly string[] DockerHubKeys =
@@ -45,7 +49,7 @@ public class CredentialsHelper(ILogger<CredentialsHelper> logger)
             {
                 foreach (var key in lookupKeys)
                 {
-                    if (!config.Auths.TryGetValue(key, out var authEntry))
+                    if (!config.Auths.TryGetValue(key, out var authEntry) || string.IsNullOrEmpty(authEntry.Auth))
                         continue;
 
                     var decodedAuthBytes = Convert.FromBase64String(authEntry.Auth);
@@ -66,6 +70,24 @@ public class CredentialsHelper(ILogger<CredentialsHelper> logger)
                 }
             }
 
+            if (config is not null && DescribeUnreadableCredentials(config, lookupKeys) is { } reason)
+            {
+                if (_warnedRegistries.TryAdd(registryServerAddress, true))
+                {
+                    logger.LogWarning(
+                        "Credentials for {Registry} {Reason}, which MobySync cannot use: checking and pulling {Image} anonymously. " +
+                        "To use them, log in with a configuration that keeps them in the file (docker --config <dir> login {Registry}) " +
+                        "and mount <dir>/config.json instead",
+                        registryServerAddress, reason, baseImageName, registryServerAddress);
+                }
+                else
+                {
+                    logger.LogDebug("Credentials for {Registry} {Reason} — pulling {Image} anonymously", registryServerAddress, reason, baseImageName);
+                }
+
+                return new AuthConfig();
+            }
+
             logger.LogDebug("No credentials found for {Registry} — pulling {Image} anonymously", registryServerAddress, baseImageName);
         }
         catch (Exception ex)
@@ -74,5 +96,33 @@ public class CredentialsHelper(ILogger<CredentialsHelper> logger)
         }
 
         return new AuthConfig();
+    }
+
+    // Why config.json has credentials for this registry that are not in it: they are kept by a credential helper
+    // (credHelpers for this registry, or credsStore for every registry) or stored as an identity token.
+    // Null when config.json has no credentials for the registry at all.
+    private static string? DescribeUnreadableCredentials(RegistryCredentials config, string[] lookupKeys)
+    {
+        foreach (var key in lookupKeys)
+        {
+            if (config.CredHelpers?.TryGetValue(key, out var helper) == true && !string.IsNullOrWhiteSpace(helper))
+                return $"are kept by the credential helper docker-credential-{helper} (credHelpers in config.json)";
+        }
+
+        foreach (var key in lookupKeys)
+        {
+            if (config.Auths?.TryGetValue(key, out var entry) != true || !string.IsNullOrEmpty(entry.Auth))
+                continue;
+
+            if (!string.IsNullOrEmpty(entry.IdentityToken))
+                return "are an identity token (identitytoken in config.json)";
+
+            if (!string.IsNullOrWhiteSpace(config.CredsStore))
+                return $"are kept by the credential helper docker-credential-{config.CredsStore} (credsStore in config.json)";
+
+            return "have no \"auth\" value in config.json";
+        }
+
+        return null;
     }
 }
