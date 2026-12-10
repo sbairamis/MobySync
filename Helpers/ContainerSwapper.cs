@@ -10,14 +10,23 @@ public class ContainerSwapper(
     ContainerHealthVerifier healthVerifier,
     ILogger logger)
 {
+    /// <param name="containersForReplace">The group's containers to replace, dependencies first.</param>
+    /// <param name="resolveTargetTag">Resolves the tag each container is updated to.</param>
+    /// <param name="summary">Receives the outcome.</param>
+    /// <param name="reattachOnly">
+    /// IDs of containers that only follow the network stack of a container replaced before them: they are recreated
+    /// on their current image, against the replacement, and not reported as updated.
+    /// </param>
     public async Task ReplaceContainerGroupAsync(
         IList<ContainerListResponse> containersForReplace,
         Func<ContainerListResponse, string, string> resolveTargetTag,
-        UpdateSummary summary)
+        UpdateSummary summary,
+        IReadOnlySet<string>? reattachOnly = null)
     {
         // Rollbacks are executed in the opposite direction
         var transactionLog = new Stack<ContainerCheckpoint>();
         var groupSuccesses = new List<ContainerUpdateResult>();
+        var replacedIds = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var containerForUpdate in containersForReplace)
         {
@@ -27,17 +36,23 @@ public class ContainerSwapper(
             var newContainerId = string.Empty;
             var originalName = containerForUpdate.Names.First().Replace("/", "");
             var backupName = $"{originalName}-backup";
+            var isReattach = reattachOnly?.Contains(containerForUpdate.ID) == true;
 
             try
             {
                 containerConfiguration = await dockerClient.Containers.InspectContainerAsync(containerForUpdate.ID);
 
+                // A container that only follows its network owner keeps the image reference it was created from
+                var image = isReattach && !string.IsNullOrWhiteSpace(containerConfiguration.Config?.Image)
+                    ? containerConfiguration.Config.Image
+                    : $"{baseImageName}:{targetTag}";
+
                 await SwapSingleContainerAsync(
                     containerConfiguration,
                     originalName,
                     backupName,
-                    baseImageName,
-                    targetTag,
+                    image,
+                    replacedIds,
                     id => newContainerId = id);
 
                 transactionLog.Push(new ContainerCheckpoint
@@ -48,6 +63,14 @@ public class ContainerSwapper(
                     BackupName = backupName,
                     OriginalNetworks = containerConfiguration.NetworkSettings?.Networks
                 });
+
+                replacedIds[containerConfiguration.ID] = newContainerId;
+
+                if (isReattach)
+                {
+                    logger.LogInformation("Recreated {Container} on the network stack of its replaced owner", originalName);
+                    continue;
+                }
 
                 groupSuccesses.Add(new ContainerUpdateResult
                 {
@@ -160,8 +183,8 @@ public class ContainerSwapper(
                 containerConfiguration,
                 originalName,
                 backupName,
-                baseImageName,
-                targetTag,
+                $"{baseImageName}:{targetTag}",
+                new Dictionary<string, string>(),
                 id => newContainerId = id);
 
             try
@@ -296,8 +319,8 @@ public class ContainerSwapper(
         ContainerInspectResponse containerConfiguration,
         string originalName,
         string backupName,
-        string baseImageName,
-        string targetTag,
+        string image,
+        IReadOnlyDictionary<string, string> replacedIds,
         Action<string> onCreated)
     {
         // Clean up any leftover backup container from a previous interrupted run
@@ -331,10 +354,20 @@ public class ContainerSwapper(
             ? new CreateContainerParameters(containerConfiguration.Config)
             : new CreateContainerParameters();
 
-        createParams.Image = $"{baseImageName}:{targetTag}";
+        createParams.Image = image;
         createParams.HostConfig = containerConfiguration.HostConfig;
         createParams.NetworkingConfig = primaryNetworkingConfig;
         createParams.Name = originalName;
+
+        if (SharedNetwork.OwnerReference(createParams.HostConfig?.NetworkMode) is { } networkOwner)
+        {
+            // The owner was replaced earlier in this group: join the replacement, not the stopped original
+            var replacedOwner = replacedIds.FirstOrDefault(r => SharedNetwork.Refers(networkOwner, r.Key));
+            if (replacedOwner.Value is not null)
+                createParams.HostConfig!.NetworkMode = SharedNetwork.NetworkModeFor(replacedOwner.Value);
+
+            SharedNetwork.ClearSettingsOwnedByTheNetwork(createParams);
+        }
 
         // Rename and stop the old container to avoid name/port conflicts
         await dockerClient.Containers.RenameContainerAsync(
@@ -358,6 +391,10 @@ public class ContainerSwapper(
 
     public async Task AttemptRollback(Stack<ContainerCheckpoint> transactionLog)
     {
+        // Undo the swaps newest first, then start the originals oldest first: a container that shares another's
+        // network stack (or depends on it) can only start once that container is running again
+        var toStart = new List<(ContainerCheckpoint Checkpoint, ContainerInspectResponse Inspect)>();
+
         foreach (var checkpoint in transactionLog)
         {
             logger.LogInformation("Starting rollback process for container: {Container}", checkpoint.OriginalName);
@@ -420,10 +457,25 @@ public class ContainerSwapper(
                     }
                 }
 
-                if (oldContainerInspect.State?.Running != true)
-                {
-                    await dockerClient.Containers.StartContainerAsync(checkpoint.OldId, new ContainerStartParameters());
-                }
+                toStart.Add((checkpoint, oldContainerInspect));
+            }
+            catch (Exception ex)
+            {
+                logger.LogCritical(ex, "An unexpected error occurred while trying to rollback container: {Container}. " +
+                                       "Manual intervention is needed. Backup container is {BackupName}", checkpoint.OriginalName, checkpoint.BackupName);
+            }
+        }
+
+        toStart.Reverse();
+
+        foreach (var (checkpoint, oldContainerInspect) in toStart)
+        {
+            if (oldContainerInspect.State?.Running == true)
+                continue;
+
+            try
+            {
+                await dockerClient.Containers.StartContainerAsync(checkpoint.OldId, new ContainerStartParameters());
             }
             catch (Exception ex)
             {

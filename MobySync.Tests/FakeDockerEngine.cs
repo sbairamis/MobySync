@@ -38,6 +38,11 @@ public class SimulatedDockerState
     public Dictionary<string, SimulatedContainer> Containers { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, List<string>> ImageDigests { get; } = new(StringComparer.OrdinalIgnoreCase);
     public List<(string FromImage, string Tag)> PulledImages { get; } = [];
+
+    /// <summary>
+    /// Every create request, in order, exactly as MobySync sent it.
+    /// </summary>
+    public List<CreateContainerParameters> CreateRequests { get; } = [];
     public List<(string NetworkIdOrName, string ContainerId, EndpointSettings? Endpoint)> ConnectedNetworks { get; } = [];
     public List<string> OperationLog { get; } = [];
     public bool PruneCalled { get; set; }
@@ -149,7 +154,8 @@ public class ContainerOperationsProxy : DispatchProxy
             Image = c.Image,
             ImageID = c.ImageId,
             State = c.Running ? "running" : "exited",
-            Labels = c.Labels
+            Labels = c.Labels,
+            HostConfig = new SummaryHostConfig { NetworkMode = c.HostConfig.NetworkMode }
         }).ToList();
 
         return Task.FromResult(list);
@@ -188,7 +194,8 @@ public class ContainerOperationsProxy : DispatchProxy
                 Hostname = c.Hostname,
                 Healthcheck = c.Healthcheck
             },
-            HostConfig = c.HostConfig,
+            // Docker returns a fresh copy on every inspect; changing it must not change the container
+            HostConfig = System.Text.Json.JsonSerializer.Deserialize<HostConfig>(System.Text.Json.JsonSerializer.Serialize(c.HostConfig))!,
             NetworkSettings = new NetworkSettings
             {
                 Networks = c.Networks
@@ -237,6 +244,18 @@ public class ContainerOperationsProxy : DispatchProxy
             throw new InvalidOperationException($"Conflict: container name '{name}' is already in use.");
         }
 
+        // Docker's rules for a container that uses another container's network stack
+        if (NetworkOwner(parameters.HostConfig?.NetworkMode) is { } ownerRef)
+        {
+            if (FindContainer(ownerRef) is null)
+                throw new InvalidOperationException($"No such container: {ownerRef}");
+            if (!string.IsNullOrEmpty(parameters.Hostname))
+                throw new InvalidOperationException("conflicting options: hostname and the network mode");
+            if (parameters.ExposedPorts is { Count: > 0 })
+                throw new InvalidOperationException("conflicting options: port exposing and the container type network mode");
+        }
+
+        State.CreateRequests.Add(parameters);
         var newId = State.NextContainerId();
         var hostname = string.IsNullOrEmpty(parameters.Hostname) ? newId[..12] : parameters.Hostname;
 
@@ -268,6 +287,9 @@ public class ContainerOperationsProxy : DispatchProxy
 
         State.OperationLog.Add($"start:{c.Name}");
 
+        if (NetworkOwner(c.HostConfig.NetworkMode) is { } ownerRef && FindContainer(ownerRef) is not { Running: true })
+            throw new InvalidOperationException($"cannot join network namespace of a non running container: {ownerRef}");
+
         if (State.OnStartContainerCrash != null && State.OnStartContainerCrash(c))
         {
             c.Running = false;
@@ -281,6 +303,13 @@ public class ContainerOperationsProxy : DispatchProxy
 
         return Task.FromResult(true);
     }
+
+    private static string? NetworkOwner(string? networkMode) =>
+        networkMode is not null && networkMode.StartsWith("container:", StringComparison.Ordinal) ? networkMode["container:".Length..] : null;
+
+    private SimulatedContainer? FindContainer(string idOrName) =>
+        State.Containers.Values.FirstOrDefault(c =>
+            c.Id == idOrName || (idOrName.Length >= 12 && c.Id.StartsWith(idOrName, StringComparison.Ordinal)) || c.Name == idOrName);
 
     private Task RemoveContainerAsync(string id)
     {
