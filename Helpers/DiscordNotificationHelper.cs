@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.Json;
 using MobySync.Interfaces;
 
 namespace MobySync.Helpers;
@@ -212,19 +214,22 @@ public class DiscordNotificationHelper : INotificationHelper
 
     private async Task PostToDiscordAsync(object payload)
     {
-        if (!IsConfigured) 
+        if (!IsConfigured)
             return;
 
         var httpClient = _httpClientFactory.CreateClient();
-        
+        var json = JsonSerializer.Serialize(payload, JsonSerializerOptions.Web);
+
         try
         {
-            var response = await httpClient.PostAsJsonAsync(WebhookUrl, payload);
+            // StringContent wraps a byte array so retries re-read the full JSON body reliably
+            using var content = new StringContent(json, Encoding.UTF8, "application/json");
+            using var response = await httpClient.PostAsync(WebhookUrl, content);
 
             if (!response.IsSuccessStatusCode)
             {
                 var responseBody = await response.Content.ReadAsStringAsync();
-                _logger.LogWarning("Failed to send Discord notification. Status Code: {StatusCode}. Response: {Body}", 
+                _logger.LogWarning("Failed to send Discord notification. Status Code: {StatusCode}. Response: {Body}",
                     response.StatusCode, responseBody);
             }
         }
