@@ -62,12 +62,14 @@ public class DockerHelper
             ? parsedStability
             : 30;
 
-        var defaultHealthTimeoutSeconds = int.TryParse(Environment.GetEnvironmentVariable("HEALTHCHECK_TIMEOUT_SECONDS"), out var parsedHealthTimeout) && parsedHealthTimeout > 0
-            ? parsedHealthTimeout
-            : 60;
+        // An explicit HEALTHCHECK_TIMEOUT_SECONDS applies to every container as-is; when unset, the timeout is
+        // derived from each container's own HEALTHCHECK so slow-starting images get the time Docker needs
+        TimeSpan? configuredHealthCheckTimeout = int.TryParse(Environment.GetEnvironmentVariable("HEALTHCHECK_TIMEOUT_SECONDS"), out var parsedHealthTimeout) && parsedHealthTimeout > 0
+            ? TimeSpan.FromSeconds(parsedHealthTimeout)
+            : null;
 
         var resolvedStabilityWindow = stabilityWindow ?? TimeSpan.FromSeconds(defaultStabilitySeconds);
-        var resolvedHealthCheckTimeout = healthCheckTimeout ?? TimeSpan.FromSeconds(defaultHealthTimeoutSeconds);
+        var resolvedHealthCheckTimeout = healthCheckTimeout ?? configuredHealthCheckTimeout;
         var resolvedPollInterval = pollInterval ?? TimeSpan.FromSeconds(1);
 
         _selfHostname = selfHostname ?? Environment.MachineName;

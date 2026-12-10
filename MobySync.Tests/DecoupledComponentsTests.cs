@@ -138,7 +138,7 @@ public class DecoupledComponentsTests
             client,
             NullLogger.Instance,
             stabilityWindow: TimeSpan.FromMilliseconds(20),
-            healthCheckTimeout: TimeSpan.FromMilliseconds(25),
+            healthCheckTimeoutOverride: TimeSpan.FromMilliseconds(25),
             pollInterval: TimeSpan.FromMilliseconds(5));
 
         state.Containers["oom-id"] = new SimulatedContainer
