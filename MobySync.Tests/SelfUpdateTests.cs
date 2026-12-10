@@ -242,7 +242,7 @@ public class SelfUpdateTests
 
             // Old container backup should be removed
             Assert.False(state.Containers.ContainsKey(SelfId));
-            Assert.DoesNotContain(state.Containers.Values, c => c.Name == "mobysync-backup");
+            Assert.DoesNotContain(state.Containers.Values, c => c.Name == "mobysync-mobysync-backup");
 
             // New container should be running with the original name 'mobysync' and its own fresh short-ID hostname
             var replacement = Assert.Single(state.Containers.Values, c => c.Name == "mobysync");
@@ -443,7 +443,7 @@ public class SelfUpdateTests
         state.Containers[staleBackupId] = new SimulatedContainer
         {
             Id = staleBackupId,
-            Name = "mobysync-backup",
+            Name = "mobysync-mobysync-backup",
             Image = SelfImage,
             Running = false
         };

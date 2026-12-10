@@ -420,8 +420,11 @@ public class DockerHelper
             runningContainers = allContainers.Where(c => c.State == "running").ToList();
         }
 
+        // MobySync's own backups are swap artifacts, never workloads to update or target
         var monitoredContainers = runningContainers
-            .Where(c => !excluded.Contains(c.Names.First().TrimStart('/')))
+            .Select(c => (Container: c, Name: c.Names.First().TrimStart('/')))
+            .Where(c => !excluded.Contains(c.Name) && !ContainerSwapper.IsBackupName(c.Name))
+            .Select(c => c.Container)
             .ToList();
 
         if (excluded.Count > 0)

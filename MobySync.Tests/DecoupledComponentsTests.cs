@@ -193,7 +193,7 @@ public class DecoupledComponentsTests
         state.Containers[staleBackupId] = new SimulatedContainer
         {
             Id = staleBackupId,
-            Name = "db-backup",
+            Name = "db-mobysync-backup",
             Image = "postgres:latest",
             Running = false
         };
@@ -288,7 +288,7 @@ public class DecoupledComponentsTests
         state.OnStartContainerCrash = c => c.Id != oldId;
         state.OnRenameContainer = (currentName, newName) =>
         {
-            if (currentName == "app-backup" && newName == "app")
+            if (currentName == "app-mobysync-backup" && newName == "app")
                 throw new InvalidOperationException("name conflict during rollback rename");
         };
 
@@ -312,7 +312,7 @@ public class DecoupledComponentsTests
         var restored = Assert.Single(state.Containers.Values);
         Assert.Equal(oldId, restored.Id);
         Assert.True(restored.Running);
-        Assert.Equal("app-backup", restored.Name);
+        Assert.Equal("app-mobysync-backup", restored.Name);
     }
 
     [Fact]
@@ -333,7 +333,7 @@ public class DecoupledComponentsTests
         state.Containers[runningBackupId] = new SimulatedContainer
         {
             Id = runningBackupId,
-            Name = "db-backup",
+            Name = "db-mobysync-backup",
             Image = "postgres:latest",
             Running = true
         };
@@ -360,7 +360,7 @@ public class DecoupledComponentsTests
         Assert.True(state.Containers.ContainsKey(runningBackupId));
         Assert.True(state.Containers[runningBackupId].Running);
         Assert.True(state.Containers[oldDbId].Running);
-        Assert.DoesNotContain(state.OperationLog, op => op == "remove:db-backup");
+        Assert.DoesNotContain(state.OperationLog, op => op == "remove:db-mobysync-backup");
         Assert.DoesNotContain(state.OperationLog, op => op == "start:db");
     }
 
@@ -422,7 +422,7 @@ public class DecoupledComponentsTests
         Assert.True(state.Containers.ContainsKey(oldDbId));
         Assert.Equal("db", state.Containers[oldDbId].Name);
         Assert.True(state.Containers[oldDbId].Running);
-        Assert.DoesNotContain(state.Containers.Values, c => c.Name == "db-backup");
+        Assert.DoesNotContain(state.Containers.Values, c => c.Name == "db-mobysync-backup");
     }
 
     [Fact]
