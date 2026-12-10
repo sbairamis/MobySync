@@ -50,6 +50,13 @@ public class ImageTagResolver
         return "latest";
     }
 
+    /// <summary>
+    /// True for an image ID ("sha256:..."), which Docker lists in place of a container's image reference once that
+    /// reference points to a different image, and which a container can also be created from directly.
+    /// </summary>
+    public static bool IsImageId(string image) =>
+        image.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase);
+
     public static bool IsPinnedVersionTag(string tag) =>
         Regex.IsMatch(tag, @"^v?\d+(\.\d+)+$");
 

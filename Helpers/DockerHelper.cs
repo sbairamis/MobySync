@@ -179,6 +179,12 @@ public class DockerHelper
 
             foreach (var container in monitoredContainers)
             {
+                if (ImageTagResolver.IsImageId(container.Image))
+                {
+                    checkSummary.Skipped.Add(CreatedFromImageId(container.Names.First().Replace("/", ""), container.Image));
+                    continue;
+                }
+
                 var baseImageName = ImageTagResolver.FetchBaseImageName(container.Image);
                 var containerName = container.Names.First().Replace("/", "");
                 var targetTag = _tagResolver.ResolveTargetTag(container, baseImageName);
@@ -436,12 +442,45 @@ public class DockerHelper
             return null;
         }
 
+        await RestoreImageReferencesAsync(monitoredContainers);
+
         _logger.LogInformation("Found {Count} containers to monitor: {Names}",
             monitoredContainers.Count,
             string.Join(", ", monitoredContainers.Select(c => c.Names.First().TrimStart('/'))));
 
         return monitoredContainers;
     }
+
+    /// <summary>
+    /// Docker lists a container's image as its image ID once the reference the container was created from points to a
+    /// different image: after a rollback onto the previous version, or a pull outside MobySync. The reference itself is
+    /// kept in the container's config, so it is read from there.
+    /// </summary>
+    private async Task RestoreImageReferencesAsync(IEnumerable<ContainerListResponse> containers)
+    {
+        foreach (var container in containers.Where(c => ImageTagResolver.IsImageId(c.Image)))
+        {
+            try
+            {
+                var configuredImage = (await _dockerClient.Containers.InspectContainerAsync(container.ID)).Config?.Image;
+
+                if (!string.IsNullOrWhiteSpace(configuredImage) && !ImageTagResolver.IsImageId(configuredImage))
+                    container.Image = configuredImage;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not read the image reference of {Container}", container.Names.First().TrimStart('/'));
+            }
+        }
+    }
+
+    private static ContainerUpdateResult CreatedFromImageId(string containerName, string image) => new()
+    {
+        ContainerName = containerName,
+        ImageName = image,
+        ErrorMessage = "Created from an image ID, not a tag — nothing to follow for updates",
+        Success = false
+    };
 
     private ContainerListResponse? FindSelfContainer(IEnumerable<ContainerListResponse> runningContainers)
     {
@@ -476,6 +515,14 @@ public class DockerHelper
             if (_excludedContainers.Contains(selfName))
             {
                 _logger.LogInformation("Self container {Name} is in EXCLUDED_CONTAINERS — skipping self-update", selfName);
+                return null;
+            }
+
+            await RestoreImageReferencesAsync([self]);
+
+            if (ImageTagResolver.IsImageId(self.Image))
+            {
+                _logger.LogInformation("Self container {Container} was created from an image ID, not a tag, skipping self-update", selfName);
                 return null;
             }
 
@@ -645,6 +692,13 @@ public class DockerHelper
 
         foreach (var container in monitoredContainers)
         {
+            if (ImageTagResolver.IsImageId(container.Image))
+            {
+                _logger.LogInformation("Container {Container} was created from an image ID, not a tag, skipping", container.Names.First().TrimStart('/'));
+                summary.Skipped.Add(CreatedFromImageId(container.Names.First().Replace("/", ""), container.Image));
+                continue;
+            }
+
             var baseImageName = ImageTagResolver.FetchBaseImageName(container.Image);
             var containerName = container.Names.First().Replace("/", "");
             var targetTag = _tagResolver.ResolveTargetTag(container, baseImageName);

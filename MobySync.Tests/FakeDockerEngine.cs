@@ -53,6 +53,12 @@ public class SimulatedDockerState
     /// Every create request, in order, exactly as MobySync sent it.
     /// </summary>
     public List<CreateContainerParameters> CreatedContainers { get; } = [];
+
+    /// <summary>
+    /// The image ID each local reference (e.g. "nginx:latest") points to. Like Docker, a container whose reference now
+    /// points to a different image is listed by its image ID instead of the reference.
+    /// </summary>
+    public Dictionary<string, string> LocalTags { get; } = new(StringComparer.OrdinalIgnoreCase);
     public List<(string FromImage, string Tag)> PulledImages { get; } = [];
     public List<(string NetworkIdOrName, string ContainerId, EndpointSettings? Endpoint)> ConnectedNetworks { get; } = [];
     public List<string> OperationLog { get; } = [];
@@ -162,7 +168,7 @@ public class ContainerOperationsProxy : DispatchProxy
         {
             ID = c.Id,
             Names = [$"/{c.Name.TrimStart('/')}"],
-            Image = c.Image,
+            Image = State.LocalTags.TryGetValue(c.Image, out var tagged) && tagged != c.ImageId ? c.ImageId : c.Image,
             ImageID = c.ImageId,
             State = c.Running ? "running" : "exited",
             Labels = c.Labels
