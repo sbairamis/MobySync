@@ -29,6 +29,11 @@ public class SimulatedContainer
     public IList<string> Env { get; set; } = new List<string>();
     public string Hostname { get; set; } = string.Empty;
     public HealthcheckConfig? Healthcheck { get; set; }
+    public IList<string>? Entrypoint { get; set; }
+    public IList<string>? Cmd { get; set; }
+    public string? WorkingDir { get; set; }
+    public string? User { get; set; }
+    public string? StopSignal { get; set; }
     public HostConfig HostConfig { get; set; } = new();
     public IDictionary<string, EndpointSettings> Networks { get; set; } = new Dictionary<string, EndpointSettings>();
 }
@@ -37,6 +42,16 @@ public class SimulatedDockerState
 {
     public Dictionary<string, SimulatedContainer> Containers { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, List<string>> ImageDigests { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The configuration each image ID was built with (its ENTRYPOINT, ENV, HEALTHCHECK...), as image inspect returns it.
+    /// </summary>
+    public Dictionary<string, DockerOCIImageConfig> ImageConfigs { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Every create request, in order, exactly as MobySync sent it.
+    /// </summary>
+    public List<CreateContainerParameters> CreatedContainers { get; } = [];
     public List<(string FromImage, string Tag)> PulledImages { get; } = [];
     public List<(string NetworkIdOrName, string ContainerId, EndpointSettings? Endpoint)> ConnectedNetworks { get; } = [];
     public List<string> OperationLog { get; } = [];
@@ -179,6 +194,7 @@ public class ContainerOperationsProxy : DispatchProxy
         {
             ID = c.Id,
             Name = $"/{c.Name.TrimStart('/')}",
+            Image = c.ImageId,
             RestartCount = c.RestartCount,
             Config = new ContainerConfig
             {
@@ -186,7 +202,12 @@ public class ContainerOperationsProxy : DispatchProxy
                 Env = new List<string>(c.Env),
                 Labels = new Dictionary<string, string>(c.Labels),
                 Hostname = c.Hostname,
-                Healthcheck = c.Healthcheck
+                Healthcheck = c.Healthcheck,
+                Entrypoint = c.Entrypoint,
+                Cmd = c.Cmd,
+                WorkingDir = c.WorkingDir,
+                User = c.User,
+                StopSignal = c.StopSignal
             },
             HostConfig = c.HostConfig,
             NetworkSettings = new NetworkSettings
@@ -249,6 +270,11 @@ public class ContainerOperationsProxy : DispatchProxy
             Running = false,
             Hostname = hostname,
             Healthcheck = parameters.Healthcheck,
+            Entrypoint = parameters.Entrypoint,
+            Cmd = parameters.Cmd,
+            WorkingDir = parameters.WorkingDir,
+            User = parameters.User,
+            StopSignal = parameters.StopSignal,
             Env = parameters.Env ?? new List<string>(),
             Labels = parameters.Labels ?? new Dictionary<string, string>(),
             HostConfig = parameters.HostConfig ?? new HostConfig(),
@@ -256,6 +282,7 @@ public class ContainerOperationsProxy : DispatchProxy
         };
 
         State.Containers[newId] = created;
+        State.CreatedContainers.Add(parameters);
         State.OperationLog.Add($"create:{name}:{parameters.Image}");
 
         return Task.FromResult(new CreateContainerResponse { ID = newId });
@@ -318,7 +345,8 @@ public class ImageOperationsProxy : DispatchProxy
         return Task.FromResult(new ImageInspectResponse
         {
             ID = imageId,
-            RepoDigests = digests
+            RepoDigests = digests,
+            Config = State.ImageConfigs.GetValueOrDefault(imageId)
         });
     }
 
