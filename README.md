@@ -15,7 +15,7 @@ Built with .NET 10, MobySync is designed to be a "set-and-forget" solution for k
 - **Automated Self-Update:** Checks its own image at the end of each cycle and spawns an ephemeral `mobysync-self-updater` helper container to safely replace and health-check MobySync itself.
 - **Flexible Scheduling:** Define exactly when updates should occur using Cron-like hour/minute settings and Timezone support.
 - **Registry Support:** Queries Docker V2 / OCI registries directly and handles private registries using your existing Docker `config.json`.
-- **Smart Tag Tracking:** Track specific tags (`latest`, `stable`, etc.) per container while automatically skipping pinned numeric versions and locally built images.
+- **Smart Tag Tracking:** Track specific tags (`latest`, `stable`, etc.) per container while automatically skipping pinned numeric versions, images pinned by digest and locally built images.
 - **Rich Notifications:** Native support for Discord webhooks and generic JSON webhooks for startup, start-of-cycle, and detailed summaries.
 - **Housekeeping:** Optional automatic pruning of old images after a successful update cycle.
 - **REST API & Dry-Run Checks:** Endpoints to inspect live status and update history, run dry-run registry checks, trigger full update cycles, or update a single container/dependency group on demand, protected by API Key authentication.
@@ -25,7 +25,7 @@ Built with .NET 10, MobySync is designed to be a "set-and-forget" solution for k
 
 ## How It Works
 
-1. **Discovery:** MobySync recovers any orphaned `<name>-mobysync-backup` containers left by a previously interrupted update, then scans all running containers (excluding `EXCLUDED_CONTAINERS` and handling itself separately at the end of the cycle). Containers with pinned semantic version tags (e.g., `1.2.3`, `v2.0.1`), locally built images, or `AutoRemove` (`--rm`) enabled are automatically skipped.
+1. **Discovery:** MobySync recovers any orphaned `<name>-mobysync-backup` containers left by a previously interrupted update, then scans all running containers (excluding `EXCLUDED_CONTAINERS` and handling itself separately at the end of the cycle). Containers with pinned semantic version tags (e.g., `1.2.3`, `v2.0.1`), images pinned by digest (e.g., `postgres:16@sha256:…`), locally built images, or `AutoRemove` (`--rm`) enabled are automatically skipped.
 2. **Dependency Mapping:** It partitions containers into isolated dependency groups and topologically sorts them via the `com.mobysync.depends-on` label to determine the safe update order. Containers that share another container's network stack (`network_mode: service:vpn` or `container:vpn`) are grouped after it automatically, and whenever it is replaced they are recreated on the replacement's network stack, even when their own image has not changed.
 3. **Direct Registry Check & Pre-Pulling:** For each group, MobySync queries the remote registry directly for the latest manifest digest (`Docker-Content-Digest`) and pulls all updated images (respecting credentials) *before* stopping any running containers — minimizing downtime and safely aborting the group if a pull fails.
 4. **Container Replacement & Multi-Network Preservation:**

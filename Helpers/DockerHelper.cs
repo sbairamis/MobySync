@@ -194,6 +194,12 @@ public class DockerHelper
                 var containerName = container.Names.First().Replace("/", "");
                 var targetTag = _tagResolver.ResolveTargetTag(container, baseImageName);
 
+                if (ImageTagResolver.IsPinnedByDigest(container.Image))
+                {
+                    checkSummary.Skipped.Add(PinnedByDigest(containerName, baseImageName));
+                    continue;
+                }
+
                 if (ImageTagResolver.IsPinnedVersionTag(targetTag))
                 {
                     checkSummary.Skipped.Add(new ContainerUpdateResult
@@ -492,6 +498,14 @@ public class DockerHelper
         Success = false
     };
 
+    private static ContainerUpdateResult PinnedByDigest(string containerName, string baseImageName) => new()
+    {
+        ContainerName = containerName,
+        ImageName = baseImageName,
+        ErrorMessage = "Pinned by digest — skipping auto-update",
+        Success = false
+    };
+
     /// <summary>
     /// Finds MobySync's own container: by the ID read from /proc/self/mountinfo, which holds whatever the hostname is,
     /// and otherwise by the hostname Docker assigns by default (the short container ID).
@@ -549,6 +563,12 @@ public class DockerHelper
 
             var baseImageName = ImageTagResolver.FetchBaseImageName(self.Image);
             var targetTag = _tagResolver.ResolveTargetTag(self, baseImageName);
+
+            if (ImageTagResolver.IsPinnedByDigest(self.Image))
+            {
+                _logger.LogInformation("Self container {Container} is pinned by digest ({Image}), skipping self-update", selfName, self.Image);
+                return null;
+            }
 
             if (ImageTagResolver.IsPinnedVersionTag(targetTag))
             {
@@ -769,6 +789,13 @@ public class DockerHelper
             var baseImageName = ImageTagResolver.FetchBaseImageName(container.Image);
             var containerName = container.Names.First().Replace("/", "");
             var targetTag = _tagResolver.ResolveTargetTag(container, baseImageName);
+
+            if (ImageTagResolver.IsPinnedByDigest(container.Image))
+            {
+                _logger.LogInformation("Container {Container} is pinned by digest ({Image}), skipping", containerName, container.Image);
+                summary.Skipped.Add(PinnedByDigest(containerName, baseImageName));
+                continue;
+            }
 
             if (ImageTagResolver.IsPinnedVersionTag(targetTag))
             {
