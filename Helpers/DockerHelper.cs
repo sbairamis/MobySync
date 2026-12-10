@@ -271,7 +271,7 @@ public class DockerHelper
 
                 var authCredentials = await _credentialsHelper.FetchCredentials(baseImageName);
 
-                string? remoteDigest;
+                string remoteDigest;
                 try
                 {
                     remoteDigest = await _registryHelper.GetManifestDigest(baseImageName, targetTag, authCredentials);
@@ -295,7 +295,7 @@ public class DockerHelper
 
                 var runningDigests = ExtractSha256Digests(runningImageInfo.RepoDigests);
 
-                if (remoteDigest == null || runningDigests.Contains(remoteDigest))
+                if (runningDigests.Contains(remoteDigest))
                 {
                     checkSummary.UpToDate.Add(containerName);
                     continue;
@@ -591,13 +591,6 @@ public class DockerHelper
 
             var authCredentials = await _credentialsHelper.FetchCredentials(baseImageName);
             var remoteDigest = await _registryHelper.GetManifestDigest(baseImageName, targetTag, authCredentials);
-
-            if (remoteDigest == null)
-            {
-                _logger.LogWarning("Could not retrieve remote digest for self ({Image}:{Tag}) — treating as up to date", baseImageName, targetTag);
-                return null;
-            }
-
             var runningDigests = ExtractSha256Digests(runningImageInfo.RepoDigests);
 
             if (runningDigests.Contains(remoteDigest))
@@ -875,7 +868,7 @@ public class DockerHelper
             var authCredentials = await _credentialsHelper.FetchCredentials(baseImageName);
 
             // Check the registry directly — bypasses the Docker daemon's credential cache entirely
-            string? remoteDigest;
+            string remoteDigest;
             try
             {
                 remoteDigest = await _registryHelper.GetManifestDigest(baseImageName, targetTag, authCredentials);
@@ -895,13 +888,6 @@ public class DockerHelper
                     Success = false
                 });
                 return null;
-            }
-
-            if (remoteDigest == null)
-            {
-                _logger.LogWarning("Could not retrieve remote digest for {Image}:{Tag} — treating as up to date", baseImageName, targetTag);
-                summary.UpToDate.Add(containerName);
-                continue;
             }
 
             var runningDigests = ExtractSha256Digests(runningImageInfo.RepoDigests);
