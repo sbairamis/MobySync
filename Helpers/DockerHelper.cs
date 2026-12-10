@@ -135,10 +135,12 @@ public class DockerHelper
                 if (outdatedContainers is null || !outdatedContainers.Any())
                     continue;
 
-                _logger.LogInformation("Group update execution order: {Order}",
-                    string.Join(" -> ", outdatedContainers.Select(container => container.Names.First().Replace("/", ""))));
+                var (toReplace, reattachOnly) = WithNetworkFollowers(containerGroup.Value, outdatedContainers);
 
-                await _containerSwapper.ReplaceContainerGroupAsync(outdatedContainers, _tagResolver.ResolveTargetTag, updateSummary);
+                _logger.LogInformation("Group update execution order: {Order}",
+                    string.Join(" -> ", toReplace.Select(container => container.Names.First().Replace("/", ""))));
+
+                await _containerSwapper.ReplaceContainerGroupAsync(toReplace, _tagResolver.ResolveTargetTag, updateSummary, reattachOnly);
             }
 
             if (_pruneImages)
@@ -362,17 +364,22 @@ public class DockerHelper
             }
             else
             {
-                targetGroup = [targetContainer];
+                // Containers on the target's network stack come along regardless: they lose their network otherwise
+                targetGroup = [targetContainer, ..NetworkFollowersOf(targetContainer, monitoredContainers)];
             }
 
-            var outdatedContainers = await PullGroupImages(targetGroup, updateSummary);
+            var outdatedContainers = includeDependencies
+                ? await PullGroupImages(targetGroup, updateSummary)
+                : await PullGroupImages([targetContainer], updateSummary);
 
             if (outdatedContainers is not null && outdatedContainers.Any())
             {
-                _logger.LogInformation("Targeted group update execution order: {Order}",
-                    string.Join(" -> ", outdatedContainers.Select(container => container.Names.First().Replace("/", ""))));
+                var (toReplace, reattachOnly) = WithNetworkFollowers(targetGroup, outdatedContainers);
 
-                await _containerSwapper.ReplaceContainerGroupAsync(outdatedContainers, _tagResolver.ResolveTargetTag, updateSummary);
+                _logger.LogInformation("Targeted group update execution order: {Order}",
+                    string.Join(" -> ", toReplace.Select(container => container.Names.First().Replace("/", ""))));
+
+                await _containerSwapper.ReplaceContainerGroupAsync(toReplace, _tagResolver.ResolveTargetTag, updateSummary, reattachOnly);
 
                 if (_pruneImages)
                 {
@@ -699,6 +706,52 @@ public class DockerHelper
 
     public Task<UpdateSummary> ExecuteSelfUpdateSwap(string targetContainerId, string? targetImageOverride = null) =>
         _containerSwapper.ExecuteSelfUpdateSwapAsync(targetContainerId, targetImageOverride, _pruneImages);
+
+    /// <summary>
+    /// The containers of <paramref name="group"/> to replace, in group order: the outdated ones, plus every container
+    /// that shares the network stack of one being replaced. Those are recreated on their current image so that they
+    /// join the replacement's network stack; they are returned in ReattachOnly.
+    /// </summary>
+    private static (IList<ContainerListResponse> Containers, IReadOnlySet<string> ReattachOnly) WithNetworkFollowers(
+        IList<ContainerListResponse> group,
+        IList<ContainerListResponse> outdated)
+    {
+        var outdatedIds = outdated.Select(c => c.ID).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var toReplace = new List<ContainerListResponse>();
+        var reattachOnly = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Groups are sorted dependencies first, so a network owner always comes before the containers following it
+        foreach (var container in group)
+        {
+            if (outdatedIds.Contains(container.ID))
+            {
+                toReplace.Add(container);
+            }
+            else if (SharedNetwork.FindOwner(container, toReplace) is not null)
+            {
+                toReplace.Add(container);
+                reattachOnly.Add(container.ID);
+            }
+        }
+
+        return (toReplace, reattachOnly);
+    }
+
+    /// <summary>
+    /// The containers using <paramref name="owner"/>'s network stack, directly or through another follower, owners first.
+    /// </summary>
+    private static List<ContainerListResponse> NetworkFollowersOf(ContainerListResponse owner, IList<ContainerListResponse> containers)
+    {
+        var chain = new List<ContainerListResponse> { owner };
+
+        for (var i = 0; i < chain.Count; i++)
+        {
+            chain.AddRange(containers.Where(c =>
+                chain.All(known => known.ID != c.ID) && SharedNetwork.FindOwner(c, [chain[i]]) is not null));
+        }
+
+        return chain.Skip(1).ToList();
+    }
 
     private async Task<IList<ContainerListResponse>?> PullGroupImages(IList<ContainerListResponse> monitoredContainers, UpdateSummary summary)
     {

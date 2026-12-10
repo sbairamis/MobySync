@@ -73,6 +73,14 @@ public class DependencyGraphBuilder
                     }
                 }
             }
+
+            // Sharing another container's network stack is a dependency on it, labelled or not
+            if (SharedNetwork.FindOwner(container, monitoredContainers) is { } networkOwner)
+            {
+                var ownerName = networkOwner.Names.First().Replace("/", "");
+                adjacencyList[containerName].Add(ownerName);
+                adjacencyList[ownerName].Add(containerName);
+            }
         }
 
         var visited = new HashSet<string>();
@@ -151,6 +159,11 @@ public class DependencyGraphBuilder
                         Visit(dependencyContainer);
                     }
                 }
+            }
+
+            if (SharedNetwork.FindOwner(container, containers) is { } networkOwner)
+            {
+                Visit(networkOwner);
             }
 
             visiting.Remove(containerName);
