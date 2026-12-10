@@ -30,6 +30,7 @@ public class SimulatedContainer
     public string Hostname { get; set; } = string.Empty;
     public HealthcheckConfig? Healthcheck { get; set; }
     public HostConfig HostConfig { get; set; } = new();
+    public IList<MountPoint> Mounts { get; set; } = new List<MountPoint>();
     public IDictionary<string, EndpointSettings> Networks { get; set; } = new Dictionary<string, EndpointSettings>();
 }
 
@@ -189,6 +190,7 @@ public class ContainerOperationsProxy : DispatchProxy
                 Healthcheck = c.Healthcheck
             },
             HostConfig = c.HostConfig,
+            Mounts = c.Mounts,
             NetworkSettings = new NetworkSettings
             {
                 Networks = c.Networks
