@@ -17,6 +17,7 @@ public class DockerHelper
     private readonly bool _pruneImages;
     private readonly bool _selfUpdate;
     private readonly string _selfHostname;
+    private readonly string? _selfContainerId;
     private readonly HashSet<string> _excludedContainers;
     private readonly ImageTagResolver _tagResolver;
     private readonly DependencyGraphBuilder _graphBuilder;
@@ -25,7 +26,7 @@ public class DockerHelper
 
     [ActivatorUtilitiesConstructor]
     public DockerHelper(ILogger<DockerHelper> logger, CredentialsHelper credentialsHelper, RegistryHelper registryHelper)
-        : this(logger, credentialsHelper, registryHelper, null, null, null, null, null)
+        : this(logger, credentialsHelper, registryHelper, null, null, null, null, null, SelfContainer.ReadContainerId())
     {
     }
 
@@ -37,7 +38,8 @@ public class DockerHelper
         TimeSpan? stabilityWindow = null,
         string? selfHostname = null,
         TimeSpan? healthCheckTimeout = null,
-        TimeSpan? pollInterval = null)
+        TimeSpan? pollInterval = null,
+        string? selfContainerId = null)
     {
         if (dockerClient is not null)
         {
@@ -69,6 +71,7 @@ public class DockerHelper
         var resolvedPollInterval = pollInterval ?? TimeSpan.FromSeconds(1);
 
         _selfHostname = selfHostname ?? Environment.MachineName;
+        _selfContainerId = selfContainerId;
 
         _pruneImages = bool.TryParse(Environment.GetEnvironmentVariable("PRUNE_IMAGES"), out var pruneImagesParsed)
             && pruneImagesParsed;
@@ -482,8 +485,19 @@ public class DockerHelper
         Success = false
     };
 
+    /// <summary>
+    /// Finds MobySync's own container: by the ID read from /proc/self/mountinfo, which holds whatever the hostname is,
+    /// and otherwise by the hostname Docker assigns by default (the short container ID).
+    /// </summary>
     private ContainerListResponse? FindSelfContainer(IEnumerable<ContainerListResponse> runningContainers)
     {
+        if (!string.IsNullOrEmpty(_selfContainerId))
+        {
+            var byId = runningContainers.FirstOrDefault(c => string.Equals(c.ID, _selfContainerId, StringComparison.OrdinalIgnoreCase));
+            if (byId is not null)
+                return byId;
+        }
+
         if (string.IsNullOrWhiteSpace(_selfHostname))
             return null;
 
