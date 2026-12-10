@@ -147,4 +147,4 @@ curl -X POST http://localhost:8080/api/update/check -H "X-API-KEY: your_secure_r
 
 ## License
 
-Distributed under the MIT License. See `LICENSE` for details.
+Distributed under the MIT License. See [LICENSE](LICENSE) for details.
