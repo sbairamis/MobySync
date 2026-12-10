@@ -9,6 +9,7 @@
 
     <ItemGroup>
       <PackageReference Include="Docker.DotNet.Enhanced" Version="4.6.0" />
+      <PackageReference Include="Microsoft.Extensions.Http.Resilience" Version="10.11.1" />
     </ItemGroup>
 
     <ItemGroup>

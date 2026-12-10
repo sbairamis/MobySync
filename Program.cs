@@ -21,15 +21,7 @@ if (string.IsNullOrWhiteSpace(selfUpdateTargetId))
     builder.Services.AddHostedService<UpdateService>();
 }
 
-builder.Services.AddHttpClient();
-
-// Only for registries the Docker daemon is configured to treat as insecure: Docker contacts those over HTTPS
-// without checking the certificate, then over plain HTTP, and MobySync's registry checks do the same
-builder.Services.AddHttpClient(RegistryHelper.InsecureClientName)
-    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-    {
-        SslOptions = { RemoteCertificateValidationCallback = (_, _, _, _) => true }
-    });
+builder.Services.AddMobySyncHttpClients();
 
 builder.Logging.ClearProviders();
 builder.Logging.AddSystemdConsole(options =>

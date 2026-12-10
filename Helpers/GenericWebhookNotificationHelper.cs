@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.Json;
 using MobySync.Interfaces;
 
 namespace MobySync.Helpers;
@@ -43,23 +45,7 @@ public class GenericWebhookNotificationHelper : INotificationHelper
             message = "Update cycle starting. Checking all containers for new images."
         };
 
-        var httpClient = _httpClientFactory.CreateClient();
-
-        try
-        {
-            var response = await httpClient.PostAsJsonAsync(WebhookUrl, payload);
-
-            if (!response.IsSuccessStatusCode)
-            {
-                var body = await response.Content.ReadAsStringAsync();
-                _logger.LogWarning("Generic webhook returned non-success status {StatusCode}. Response: {Body}",
-                    response.StatusCode, body);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "A network error occurred while attempting to reach the generic webhook");
-        }
+        await PostWebhookAsync(payload);
     }
 
     public async Task SendStartupTest()
@@ -74,23 +60,7 @@ public class GenericWebhookNotificationHelper : INotificationHelper
             message = "MobySync started. Webhook is configured and working."
         };
 
-        var httpClient = _httpClientFactory.CreateClient();
-
-        try
-        {
-            var response = await httpClient.PostAsJsonAsync(WebhookUrl, payload);
-
-            if (!response.IsSuccessStatusCode)
-            {
-                var body = await response.Content.ReadAsStringAsync();
-                _logger.LogWarning("Generic webhook returned non-success status {StatusCode}. Response: {Body}",
-                    response.StatusCode, body);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "A network error occurred while attempting to reach the generic webhook");
-        }
+        await PostWebhookAsync(payload);
     }
 
     public async Task SendSummary(Models.UpdateSummary summary)
@@ -131,11 +101,22 @@ public class GenericWebhookNotificationHelper : INotificationHelper
             upToDate = summary.UpToDate
         };
 
+        await PostWebhookAsync(payload);
+    }
+
+    private async Task PostWebhookAsync(object payload)
+    {
+        if (!IsConfigured)
+            return;
+
         var httpClient = _httpClientFactory.CreateClient();
+        var json = JsonSerializer.Serialize(payload, JsonSerializerOptions.Web);
 
         try
         {
-            var response = await httpClient.PostAsJsonAsync(WebhookUrl, payload);
+            // StringContent wraps a byte array so retries re-read the full JSON body reliably
+            using var content = new StringContent(json, Encoding.UTF8, "application/json");
+            using var response = await httpClient.PostAsync(WebhookUrl, content);
 
             if (!response.IsSuccessStatusCode)
             {

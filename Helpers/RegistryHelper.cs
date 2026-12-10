@@ -4,6 +4,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Docker.DotNet.Models;
+using MobySync.Extensions;
+using Polly.Timeout;
 
 namespace MobySync.Helpers;
 
@@ -52,8 +54,9 @@ public class RegistryHelper(ILogger<RegistryHelper> logger, IHttpClientFactory h
             var authorization = await AuthorizeAsync(endpoint, repository, credentials.Username, credentials.Password);
             return await FetchDigest(endpoint, repository, tag, authorization);
         }
-        // A Basic-auth registry rejecting the credentials would reject anonymous requests too: that first error is the useful one
-        catch (Exception ex) when (hasCredentials && endpoint.Challenge?.IsBasic != true)
+        // A Basic-auth registry rejecting the credentials would reject anonymous requests too: that first error is the useful one.
+        // Only fall back on actual credential rejections so exhausted transient outages (e.g., 503/timeout) aren't retried anonymously or misreported as auth errors.
+        catch (Exception ex) when (hasCredentials && endpoint.Challenge?.IsBasic != true && IsCredentialRejection(ex))
         {
             logger.LogWarning("Credentialed registry check failed for {Image}, retrying anonymously: {Message}",
                 baseImageName, ex.Message);
@@ -61,6 +64,13 @@ public class RegistryHelper(ILogger<RegistryHelper> logger, IHttpClientFactory h
             return await FetchDigest(endpoint, repository, tag, authorization);
         }
     }
+
+    private static bool IsCredentialRejection(Exception ex) =>
+        ex is HttpRequestException
+        {
+            StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.BadRequest
+        }
+        || (ex is InvalidOperationException && ex.Message.StartsWith("No token in auth response", StringComparison.Ordinal));
 
     private async Task<RegistryEndpoint> ConnectAsync(RepositoryReference repository, bool insecureRegistry)
     {
@@ -79,20 +89,26 @@ public class RegistryHelper(ILogger<RegistryHelper> logger, IHttpClientFactory h
 
         try
         {
-            return await ProbeAsync(registryHost, new Uri($"https://{registryHost}"), client);
+            return await ProbeAsync(registryHost, new Uri($"https://{registryHost}"), client, skipConnectionRetry: true);
         }
-        catch (HttpRequestException ex) when (ex.StatusCode is null)
+        catch (Exception ex) when (ex is HttpRequestException { StatusCode: null } or TimeoutRejectedException)
         {
-            // No HTTPS answer at all (e.g. a TLS handshake with a plain-HTTP server): same fallback as Docker's
+            // No HTTPS answer at all (e.g. a TLS handshake or timeout against a plain-HTTP server): same fallback as Docker's
             logger.LogDebug("HTTPS to insecure registry {Registry} failed ({Message}); using plain HTTP", registryHost, ex.Message);
             return await ProbeAsync(registryHost, new Uri($"http://{registryHost}"), client);
         }
     }
 
     // Probes /v2/ to discover how the registry authenticates: not at all, with a Bearer token from a realm, or Basic
-    private static async Task<RegistryEndpoint> ProbeAsync(string registryHost, Uri baseUri, HttpClient client)
+    private static async Task<RegistryEndpoint> ProbeAsync(string registryHost, Uri baseUri, HttpClient client,
+        bool skipConnectionRetry = false)
     {
-        using var response = await client.GetAsync(new Uri(baseUri, "/v2/"));
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUri, "/v2/"));
+
+        if (skipConnectionRetry)
+            request.Options.Set(HttpResilienceExtensions.SkipConnectionRetryKey, true);
+
+        using var response = await client.SendAsync(request);
 
         if (response.StatusCode == HttpStatusCode.OK)
             return new RegistryEndpoint(registryHost, baseUri, client, null);
