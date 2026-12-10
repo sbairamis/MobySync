@@ -331,6 +331,9 @@ public class ContainerSwapper(
             ? new CreateContainerParameters(containerConfiguration.Config)
             : new CreateContainerParameters();
 
+        if (containerConfiguration.Config is not null)
+            await RemoveOldImageDefaultsAsync(createParams, containerConfiguration, originalName);
+
         createParams.Image = $"{baseImageName}:{targetTag}";
         createParams.HostConfig = containerConfiguration.HostConfig;
         createParams.NetworkingConfig = primaryNetworkingConfig;
@@ -354,6 +357,29 @@ public class ContainerSwapper(
             throw new InvalidOperationException($"Failed to start container {originalName}");
 
         await healthVerifier.VerifyContainerStartupAsync(createdContainer.ID, originalName);
+    }
+
+    private async Task RemoveOldImageDefaultsAsync(CreateContainerParameters createParams, ContainerInspectResponse container, string containerName)
+    {
+        if (string.IsNullOrEmpty(container.Image))
+            return;
+
+        try
+        {
+            var oldImage = await dockerClient.Images.InspectImageAsync(container.Image);
+
+            if (oldImage.Config is null)
+            {
+                logger.LogDebug("Previous image of {Container} reported no config; carrying its full configuration over", containerName);
+                return;
+            }
+
+            ImageDefaults.RemoveInherited(createParams, oldImage.Config);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not inspect the previous image of {Container}; carrying its full configuration over to the new image", containerName);
+        }
     }
 
     public async Task AttemptRollback(Stack<ContainerCheckpoint> transactionLog)
