@@ -257,7 +257,7 @@ public class DockerHelper
                 string? remoteDigest;
                 try
                 {
-                    remoteDigest = await _registryHelper.GetManifestDigest(baseImageName, targetTag, authCredentials);
+                    remoteDigest = await _registryHelper.GetManifestDigest(baseImageName, targetTag, authCredentials, await IsInsecureRegistryAsync(baseImageName));
                 }
                 catch (Exception checkEx)
                 {
@@ -499,7 +499,7 @@ public class DockerHelper
             }
 
             var authCredentials = await _credentialsHelper.FetchCredentials(baseImageName);
-            var remoteDigest = await _registryHelper.GetManifestDigest(baseImageName, targetTag, authCredentials);
+            var remoteDigest = await _registryHelper.GetManifestDigest(baseImageName, targetTag, authCredentials, await IsInsecureRegistryAsync(baseImageName));
 
             if (remoteDigest == null)
             {
@@ -727,7 +727,7 @@ public class DockerHelper
             string? remoteDigest;
             try
             {
-                remoteDigest = await _registryHelper.GetManifestDigest(baseImageName, targetTag, authCredentials);
+                remoteDigest = await _registryHelper.GetManifestDigest(baseImageName, targetTag, authCredentials, await IsInsecureRegistryAsync(baseImageName));
             }
             catch (Exception checkEx)
             {
@@ -849,6 +849,33 @@ public class DockerHelper
             .Where(d => d.Contains('@'))
             .Select(d => d.Split('@')[1])
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    // The Docker daemon's own insecure-registries setting decides whether MobySync may reach a registry the way the
+    // daemon does for pulls (HTTPS without certificate checks, then plain HTTP); every other registry gets verified HTTPS
+    private async Task<bool> IsInsecureRegistryAsync(string baseImageName)
+    {
+        var (registryHost, _) = RegistryHelper.ParseImageName(baseImageName);
+
+        if (registryHost == RegistryHelper.DockerHubRegistry)
+            return false;
+
+        try
+        {
+            var info = await _dockerClient.System.GetSystemInfoAsync();
+            var insecure = await InsecureRegistries.IsInsecureAsync(info.RegistryConfig, registryHost);
+
+            if (insecure)
+                _logger.LogDebug("{Registry} is an insecure registry for the Docker daemon", registryHost);
+
+            return insecure;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Could not read the Docker daemon's registry settings ({Message}); checking {Registry} over verified HTTPS",
+                ex.Message, registryHost);
+            return false;
+        }
+    }
 
     private static bool IsAuthError(Exception ex) =>
         ex.Message.Contains("unauthorized", StringComparison.OrdinalIgnoreCase)

@@ -8,7 +8,14 @@ namespace MobySync.Helpers;
 
 public class RegistryHelper(ILogger<RegistryHelper> logger, IHttpClientFactory httpClientFactory)
 {
-    private const string DockerHubRegistry = "registry-1.docker.io";
+    /// <summary>
+    /// Named HttpClient that accepts any TLS certificate. It is used only for registries the Docker daemon is
+    /// configured to treat as insecure, which Docker itself contacts over HTTPS without checking the certificate,
+    /// then over plain HTTP.
+    /// </summary>
+    public const string InsecureClientName = "insecure-registry";
+
+    public const string DockerHubRegistry = "registry-1.docker.io";
     private const string DockerHubAuthRealm = "https://auth.docker.io/token";
     private const string DockerHubService = "registry.docker.io";
 
@@ -20,24 +27,38 @@ public class RegistryHelper(ILogger<RegistryHelper> logger, IHttpClientFactory h
         "application/vnd.oci.image.manifest.v1+json"
     ];
 
+    // How a registry wants to be authenticated, from its /v2/ answer: null when it needs nothing
+    private sealed record AuthChallenge(string Scheme, string Realm = "", string Service = "")
+    {
+        public bool IsBasic => Scheme.Equals("Basic", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Where and how to reach a registry: its base address (https, or http for an insecure one) and the client to use
+    private sealed record RegistryEndpoint(string Host, Uri BaseUri, HttpClient Client, AuthChallenge? Challenge);
+
     // Returns the manifest digest currently published for baseImageName:tag.
     // Uses credentials if provided; falls back to anonymous on auth failure.
-    public virtual async Task<string?> GetManifestDigest(string baseImageName, string tag, AuthConfig credentials)
+    // insecureRegistry: the Docker daemon treats this registry as insecure, so it may be reached like Docker does
+    // (HTTPS without certificate checks, then plain HTTP); never set it for a registry the daemon treats as secure.
+    public virtual async Task<string?> GetManifestDigest(string baseImageName, string tag, AuthConfig credentials,
+        bool insecureRegistry = false)
     {
         var (registryHost, repository) = ParseImageName(baseImageName);
         var hasCredentials = !string.IsNullOrEmpty(credentials.Username);
+        var endpoint = await ConnectAsync(registryHost, insecureRegistry);
 
         try
         {
-            var token = await GetBearerToken(registryHost, repository, credentials.Username, credentials.Password);
-            return await FetchDigest(registryHost, repository, tag, token);
+            var authorization = await AuthorizeAsync(endpoint, repository, credentials.Username, credentials.Password);
+            return await FetchDigest(endpoint, repository, tag, authorization);
         }
-        catch (Exception ex) when (hasCredentials)
+        // A Basic-auth registry rejecting the credentials would reject anonymous requests too: that first error is the useful one
+        catch (Exception ex) when (hasCredentials && endpoint.Challenge?.IsBasic != true)
         {
             logger.LogWarning("Credentialed registry check failed for {Image}, retrying anonymously: {Message}",
                 baseImageName, ex.Message);
-            var token = await GetBearerToken(registryHost, repository, null, null);
-            return await FetchDigest(registryHost, repository, tag, token);
+            var authorization = await AuthorizeAsync(endpoint, repository, null, null);
+            return await FetchDigest(endpoint, repository, tag, authorization);
         }
     }
 
@@ -45,7 +66,7 @@ public class RegistryHelper(ILogger<RegistryHelper> logger, IHttpClientFactory h
     // e.g. "ghcr.io/home-assistant/home-assistant" → ("ghcr.io", "home-assistant/home-assistant")
     //      "neosmemo/memos"                         → ("registry-1.docker.io", "neosmemo/memos")
     //      "nginx"                                  → ("registry-1.docker.io", "library/nginx")
-    private static (string registryHost, string repository) ParseImageName(string baseImageName)
+    public static (string registryHost, string repository) ParseImageName(string baseImageName)
     {
         var parts = baseImageName.Split('/');
 
@@ -57,37 +78,102 @@ public class RegistryHelper(ILogger<RegistryHelper> logger, IHttpClientFactory h
         return (DockerHubRegistry, repository);
     }
 
-    private async Task<string?> GetBearerToken(string registryHost, string repository,
-        string? username, string? password)
+    private async Task<RegistryEndpoint> ConnectAsync(string registryHost, bool insecureRegistry)
     {
-        string realm, service;
-
         if (registryHost == DockerHubRegistry)
         {
-            realm = DockerHubAuthRealm;
-            service = DockerHubService;
+            return new RegistryEndpoint(registryHost, new Uri($"https://{registryHost}"), httpClientFactory.CreateClient(),
+                new AuthChallenge("Bearer", DockerHubAuthRealm, DockerHubService));
         }
-        else
+
+        if (!insecureRegistry)
+            return await ProbeAsync(registryHost, new Uri($"https://{registryHost}"), httpClientFactory.CreateClient());
+
+        var client = httpClientFactory.CreateClient(InsecureClientName);
+
+        try
         {
-            (realm, service) = await DiscoverAuthEndpoint(registryHost);
+            return await ProbeAsync(registryHost, new Uri($"https://{registryHost}"), client);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is null)
+        {
+            // No HTTPS answer at all (e.g. a TLS handshake with a plain-HTTP server): same fallback as Docker's
+            logger.LogDebug("HTTPS to insecure registry {Registry} failed ({Message}); using plain HTTP", registryHost, ex.Message);
+            return await ProbeAsync(registryHost, new Uri($"http://{registryHost}"), client);
+        }
+    }
 
-            if (string.IsNullOrEmpty(realm))
-                return null; // Registry requires no auth
+    // Probes /v2/ to discover how the registry authenticates: not at all, with a Bearer token from a realm, or Basic
+    private static async Task<RegistryEndpoint> ProbeAsync(string registryHost, Uri baseUri, HttpClient client)
+    {
+        using var response = await client.GetAsync(new Uri(baseUri, "/v2/"));
+
+        if (response.StatusCode == HttpStatusCode.OK)
+            return new RegistryEndpoint(registryHost, baseUri, client, null);
+
+        if (response.StatusCode != HttpStatusCode.Unauthorized)
+            throw new InvalidOperationException(
+                $"Unexpected status {(int)response.StatusCode} from {registryHost}/v2/");
+
+        var challenges = response.Headers.WwwAuthenticate;
+        var bearer = challenges.FirstOrDefault(c => c.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase));
+
+        if (bearer is not null)
+        {
+            var realm = ExtractHeaderParam(bearer.Parameter ?? string.Empty, "realm");
+
+            if (!Uri.TryCreate(realm, UriKind.Absolute, out _))
+                throw new InvalidOperationException(
+                    $"Could not parse Www-Authenticate from {registryHost}: {challenges}");
+
+            return new RegistryEndpoint(registryHost, baseUri, client,
+                new AuthChallenge("Bearer", realm, ExtractHeaderParam(bearer.Parameter ?? string.Empty, "service")));
         }
 
+        // Self-hosted registries with an htpasswd file: credentials go with every request, there is no token service
+        if (challenges.Any(c => c.Scheme.Equals("Basic", StringComparison.OrdinalIgnoreCase)))
+            return new RegistryEndpoint(registryHost, baseUri, client, new AuthChallenge("Basic"));
+
+        throw new InvalidOperationException(
+            $"Unsupported Www-Authenticate from {registryHost}: {challenges}");
+    }
+
+    private async Task<AuthenticationHeaderValue?> AuthorizeAsync(RegistryEndpoint endpoint, string repository,
+        string? username, string? password)
+    {
+        if (endpoint.Challenge is null)
+            return null; // Registry requires no auth
+
+        if (endpoint.Challenge.IsBasic)
+        {
+            // Worded without "authentication"/"unauthorized" so it isn't reported as expired credentials
+            if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password))
+                throw new InvalidOperationException(
+                    $"{endpoint.Host} requires a username and password (HTTP Basic) and none were found in config.json for it");
+
+            return BasicCredentials(username, password);
+        }
+
+        var token = await GetBearerToken(endpoint, repository, username, password);
+        return token is null ? null : new AuthenticationHeaderValue("Bearer", token);
+    }
+
+    private static AuthenticationHeaderValue BasicCredentials(string username, string password) =>
+        new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{username}:{password}")));
+
+    private async Task<string?> GetBearerToken(RegistryEndpoint endpoint, string repository,
+        string? username, string? password)
+    {
+        var (_, realm, service) = endpoint.Challenge!;
         var scope = $"repository:{repository}:pull";
         var tokenUrl = $"{realm}?service={Uri.EscapeDataString(service)}&scope={Uri.EscapeDataString(scope)}";
 
-        var client = httpClientFactory.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Get, tokenUrl);
 
         if (!string.IsNullOrEmpty(username) && !string.IsNullOrEmpty(password))
-        {
-            var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{username}:{password}"));
-            request.Headers.Authorization = new AuthenticationHeaderValue("Basic", encoded);
-        }
+            request.Headers.Authorization = BasicCredentials(username, password);
 
-        using var response = await client.SendAsync(request);
+        using var response = await endpoint.Client.SendAsync(request);
         response.EnsureSuccessStatusCode();
 
         var json = await response.Content.ReadFromJsonAsync<JsonElement>();
@@ -101,37 +187,14 @@ public class RegistryHelper(ILogger<RegistryHelper> logger, IHttpClientFactory h
         throw new InvalidOperationException($"No token in auth response from {realm}");
     }
 
-    // Probes /v2/ to discover the Bearer auth realm and service for a registry.
-    // Returns empty strings if the registry needs no authentication.
-    private async Task<(string realm, string service)> DiscoverAuthEndpoint(string registryHost)
+    private async Task<string?> FetchDigest(RegistryEndpoint endpoint, string repository, string tag,
+        AuthenticationHeaderValue? authorization)
     {
-        var client = httpClientFactory.CreateClient();
-        using var response = await client.GetAsync($"https://{registryHost}/v2/");
+        var client = endpoint.Client;
+        var registryHost = endpoint.Host;
+        var manifestUrl = new Uri(endpoint.BaseUri, $"/v2/{repository}/manifests/{tag}");
 
-        if (response.StatusCode == HttpStatusCode.OK)
-            return (string.Empty, string.Empty);
-
-        if (response.StatusCode != HttpStatusCode.Unauthorized)
-            throw new InvalidOperationException(
-                $"Unexpected status {(int)response.StatusCode} from {registryHost}/v2/");
-
-        var wwwAuth = response.Headers.WwwAuthenticate.ToString();
-        var realm = ExtractHeaderParam(wwwAuth, "realm");
-        var service = ExtractHeaderParam(wwwAuth, "service");
-
-        if (string.IsNullOrEmpty(realm))
-            throw new InvalidOperationException(
-                $"Could not parse Www-Authenticate from {registryHost}: {wwwAuth}");
-
-        return (realm, service);
-    }
-
-    private async Task<string?> FetchDigest(string registryHost, string repository, string tag, string? token)
-    {
-        var client = httpClientFactory.CreateClient();
-        var manifestUrl = $"https://{registryHost}/v2/{repository}/manifests/{tag}";
-
-        using var headRequest = CreateManifestRequest(HttpMethod.Head, manifestUrl, token);
+        using var headRequest = CreateManifestRequest(HttpMethod.Head, manifestUrl, authorization);
         using var headResponse = await client.SendAsync(headRequest, HttpCompletionOption.ResponseHeadersRead);
 
         if (headResponse.IsSuccessStatusCode)
@@ -154,22 +217,21 @@ public class RegistryHelper(ILogger<RegistryHelper> logger, IHttpClientFactory h
             headResponse.EnsureSuccessStatusCode();
         }
 
-        using var getRequest = CreateManifestRequest(HttpMethod.Get, manifestUrl, token);
+        using var getRequest = CreateManifestRequest(HttpMethod.Get, manifestUrl, authorization);
         using var getResponse = await client.SendAsync(getRequest, HttpCompletionOption.ResponseHeadersRead);
         getResponse.EnsureSuccessStatusCode();
 
         return TryExtractDigest(getResponse, out var fallbackDigest) ? fallbackDigest : null;
     }
 
-    private static HttpRequestMessage CreateManifestRequest(HttpMethod method, string url, string? token)
+    private static HttpRequestMessage CreateManifestRequest(HttpMethod method, Uri url, AuthenticationHeaderValue? authorization)
     {
         var request = new HttpRequestMessage(method, url);
 
         foreach (var mediaType in ManifestMediaTypes)
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(mediaType));
 
-        if (!string.IsNullOrEmpty(token))
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.Authorization = authorization;
 
         return request;
     }
