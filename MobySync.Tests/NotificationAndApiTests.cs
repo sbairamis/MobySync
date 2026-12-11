@@ -202,6 +202,42 @@ public class NotificationAndApiTests
     }
 
     [Fact]
+    public async Task DiscordNotificationHelper_SuccessfulUpdates_ShowImageVersionsAndFallBackToTheTag()
+    {
+        var prevUrl = Environment.GetEnvironmentVariable("DISCORD_WEBHOOK_URL");
+        Environment.SetEnvironmentVariable("DISCORD_WEBHOOK_URL", "https://discord.example/webhook");
+
+        try
+        {
+            var handler = new CapturingHttpHandler();
+            var helper = new DiscordNotificationHelper(
+                NullLogger<DiscordNotificationHelper>.Instance,
+                new StubHttpClientFactory(handler));
+
+            var summary = new UpdateSummary();
+            summary.Successes.Add(new ContainerUpdateResult { ContainerName = "web", NewTag = "latest", OldVersion = "1.27.2", NewVersion = "1.27.3", Success = true });
+            summary.Successes.Add(new ContainerUpdateResult { ContainerName = "api", NewTag = "latest", NewVersion = "2.0.0", Success = true });
+            summary.Successes.Add(new ContainerUpdateResult { ContainerName = "cache", NewTag = "latest", OldVersion = "7.4.1", NewVersion = "7.4.1", Success = true });
+            summary.Successes.Add(new ContainerUpdateResult { ContainerName = "proxy", NewTag = "stable", OldVersion = "3.0", Success = true });
+
+            await helper.SendSummary(summary);
+
+            using var doc = JsonDocument.Parse(Assert.Single(handler.Posts).Body);
+            var successes = doc.RootElement.GetProperty("embeds")[0].GetProperty("fields")[0].GetProperty("value").GetString();
+
+            Assert.Contains("**web**: `1.27.2 → 1.27.3`", successes);
+            Assert.Contains("**api**: `2.0.0`", successes);
+            Assert.Contains("**cache**: `7.4.1 (rebuilt)`", successes);
+            // The new image declares no version: the tag is all there is to show
+            Assert.Contains("**proxy**: `stable`", successes);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("DISCORD_WEBHOOK_URL", prevUrl);
+        }
+    }
+
+    [Fact]
     public async Task GenericWebhookNotificationHelper_WhenConfigured_PostsExpectedJsonEvents()
     {
         var prevUrl = Environment.GetEnvironmentVariable("WEBHOOK_URL");
@@ -229,6 +265,8 @@ public class NotificationAndApiTests
                 ImageName = "nginx",
                 OldTag = "1.24",
                 NewTag = "latest",
+                OldVersion = "1.27.2",
+                NewVersion = "1.27.3",
                 Success = true
             });
             summary.Rollbacks.Add(new ContainerUpdateResult
@@ -265,6 +303,8 @@ public class NotificationAndApiTests
             Assert.Equal("update_cycle", cycleDoc.RootElement.GetProperty("event").GetString());
             Assert.Equal(18, cycleDoc.RootElement.GetProperty("durationSeconds").GetInt64());
             Assert.Equal("web", cycleDoc.RootElement.GetProperty("successes")[0].GetProperty("container").GetString());
+            Assert.Equal("1.27.2", cycleDoc.RootElement.GetProperty("successes")[0].GetProperty("oldVersion").GetString());
+            Assert.Equal("1.27.3", cycleDoc.RootElement.GetProperty("successes")[0].GetProperty("newVersion").GetString());
             Assert.Equal("api", cycleDoc.RootElement.GetProperty("rollbacks")[0].GetProperty("container").GetString());
             Assert.Equal("worker", cycleDoc.RootElement.GetProperty("failedPulls")[0].GetProperty("container").GetString());
             Assert.Equal("db", cycleDoc.RootElement.GetProperty("skipped")[0].GetProperty("container").GetString());

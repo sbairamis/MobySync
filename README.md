@@ -14,7 +14,7 @@ MobySync keeps Docker containers up to date. It checks for new images on a sched
 - **Update control.** Schedule updates, follow a specific tag per container, exclude containers and remove old images. Containers pinned to a version or digest are not updated.
 - **Self-update.** MobySync can update its own container.
 - **Registry support.** Docker Hub, GitHub Container Registry and other standard registries, including private and self-hosted registries with Basic authentication or plain HTTP. Transient registry errors are retried.
-- **Notifications.** Discord messages and JSON webhooks for tools such as Home Assistant or n8n.
+- **Notifications.** Discord messages and JSON webhooks for tools such as Home Assistant or n8n. Updates show the old and new version when the image declares one in the standard `org.opencontainers.image.version` label.
 - **REST API.** View status, check for updates and trigger updates on demand, protected by an API key.
 
 ## Quick Start

@@ -83,7 +83,7 @@ public class DiscordNotificationHelper : INotificationHelper
         {
             var fields = new List<(string Name, string Value)>();
 
-            AddFields(fields, "✅ Successful Updates", summary.Successes.Select(s => $"• **{s.ContainerName}**: `{s.NewTag}`"));
+            AddFields(fields, "✅ Successful Updates", summary.Successes.Select(DescribeSuccess));
             AddFields(fields, "⚠️ Rollbacks", summary.Rollbacks.Select(r => $"• **{r.ContainerName}**: {r.ErrorMessage}"));
             AddFields(fields, "❌ Failed Pulls", summary.FailedPulls.Select(f => $"• **{f.ContainerName}**: {f.ErrorMessage}"));
             AddFields(fields, "⏭️ Skipped", summary.Skipped.Select(s => $"• **{s.ContainerName}** (`{s.ImageName}`): {s.ErrorMessage}"));
@@ -208,6 +208,11 @@ public class DiscordNotificationHelper : INotificationHelper
 
         return result.ToArray();
     }
+
+    private static string DescribeSuccess(Models.ContainerUpdateResult success) =>
+        ImageVersion.DescribeChange(success) is { } versionChange
+            ? $"• **{success.ContainerName}**: `{versionChange}`"
+            : $"• **{success.ContainerName}**: `{success.NewTag}`";
 
     private static string Truncate(string value, int maxLength) =>
         value.Length <= maxLength ? value : value[..(maxLength - 1)] + "…";

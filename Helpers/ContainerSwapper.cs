@@ -103,6 +103,8 @@ public class ContainerSwapper(
                     ContainerName = originalName,
                     ImageName = baseImageName,
                     NewTag = targetTag,
+                    OldVersion = await ImageVersion.ReadAsync(dockerClient, containerConfiguration.Image, logger),
+                    NewVersion = await ImageVersion.ReadAsync(dockerClient, image, logger),
                     Success = true
                 });
 
@@ -213,6 +215,10 @@ public class ContainerSwapper(
                 new Dictionary<string, string>(),
                 id => newContainerId = id);
 
+            // Read before the old container is removed and its image pruned
+            var oldVersion = await ImageVersion.ReadAsync(dockerClient, containerConfiguration.Image, logger);
+            var newVersion = await ImageVersion.ReadAsync(dockerClient, $"{baseImageName}:{targetTag}", logger);
+
             try
             {
                 await dockerClient.Containers.RemoveContainerAsync(containerConfiguration.ID, new ContainerRemoveParameters { Force = true });
@@ -239,6 +245,8 @@ public class ContainerSwapper(
                 ContainerName = originalName,
                 ImageName = baseImageName,
                 NewTag = targetTag,
+                OldVersion = oldVersion,
+                NewVersion = newVersion,
                 Success = true
             });
 

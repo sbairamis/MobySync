@@ -78,7 +78,9 @@ public class GenericWebhookNotificationHelper : INotificationHelper
                 container = s.ContainerName,
                 image = s.ImageName,
                 oldTag = s.OldTag,
-                newTag = s.NewTag
+                newTag = s.NewTag,
+                oldVersion = s.OldVersion,
+                newVersion = s.NewVersion
             }),
             rollbacks = summary.Rollbacks.Select(r => new
             {

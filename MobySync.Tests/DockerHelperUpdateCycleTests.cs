@@ -1026,4 +1026,44 @@ public class DockerHelperUpdateCycleTests
             ResetUpdateEnvVars(prevExcluded, prevOverrides);
         }
     }
+
+    [Fact]
+    public async Task CheckForImageUpdates_RecordsOldAndNewImageVersionsFromTheOciLabel()
+    {
+        static DockerOCIImageConfig Versioned(string version) => new()
+        {
+            Labels = new Dictionary<string, string> { [ImageVersion.VersionLabel] = version }
+        };
+
+        var state = new SimulatedDockerState();
+        state.Containers["web-id"] = new SimulatedContainer
+        {
+            Id = "web-id", Name = "web", Image = "nginx:latest", ImageId = "sha256:nginx-old", Running = true
+        };
+        state.Containers["api-id"] = new SimulatedContainer
+        {
+            Id = "api-id", Name = "api", Image = "myorg/api:latest", ImageId = "sha256:api-old", Running = true
+        };
+        state.ImageDigests["sha256:nginx-old"] = ["nginx@sha256:nginx-old-digest"];
+        state.ImageDigests["sha256:api-old"] = ["myorg/api@sha256:api-old-digest"];
+        state.ImageConfigs["sha256:nginx-old"] = Versioned("1.27.2");
+        state.ImageConfigs["nginx:latest"] = Versioned("1.27.3");
+
+        var registry = new FakeRegistryHelper(new Dictionary<string, string?>
+        {
+            ["nginx:latest"] = "sha256:nginx-new-digest",
+            ["myorg/api:latest"] = "sha256:api-new-digest"
+        });
+
+        var summary = await TestEnv.WithCleanUpdateEnv(() => CreateHelper(state, registry).CheckForImageUpdates());
+
+        var web = Assert.Single(summary.Successes, s => s.ContainerName == "web");
+        Assert.Equal("1.27.2", web.OldVersion);
+        Assert.Equal("1.27.3", web.NewVersion);
+
+        // An image without the label still updates; it just has no version to report
+        var api = Assert.Single(summary.Successes, s => s.ContainerName == "api");
+        Assert.Null(api.OldVersion);
+        Assert.Null(api.NewVersion);
+    }
 }

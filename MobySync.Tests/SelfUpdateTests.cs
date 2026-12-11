@@ -222,6 +222,14 @@ public class SelfUpdateTests
         {
             var state = new SimulatedDockerState();
             state.Containers[SelfId] = CreateDefaultSelfContainer();
+            state.ImageConfigs[SelfImageId] = new DockerOCIImageConfig
+            {
+                Labels = new Dictionary<string, string> { [ImageVersion.VersionLabel] = "2.1.0" }
+            };
+            state.ImageConfigs[SelfImage] = new DockerOCIImageConfig
+            {
+                Labels = new Dictionary<string, string> { [ImageVersion.VersionLabel] = "2.1.1" }
+            };
 
             var helper = new DockerHelper(
                 NullLogger<DockerHelper>.Instance,
@@ -239,6 +247,8 @@ public class SelfUpdateTests
             Assert.Equal("mobysync", summary.Successes[0].ContainerName);
             Assert.Equal(SelfBaseImage, summary.Successes[0].ImageName);
             Assert.Equal("latest", summary.Successes[0].NewTag);
+            Assert.Equal("2.1.0", summary.Successes[0].OldVersion);
+            Assert.Equal("2.1.1", summary.Successes[0].NewVersion);
 
             // Old container backup should be removed
             Assert.False(state.Containers.ContainsKey(SelfId));
