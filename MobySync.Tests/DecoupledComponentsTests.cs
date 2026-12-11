@@ -105,6 +105,48 @@ public class DecoupledComponentsTests
     }
 
     [Fact]
+    public void DependencyGraphBuilder_ReadsComposeDependsOnByServiceWithinTheSameProject()
+    {
+        var builder = new DependencyGraphBuilder();
+
+        static Dictionary<string, string> Compose(string project, string service, string? dependsOn = null)
+        {
+            var labels = new Dictionary<string, string>
+            {
+                ["com.docker.compose.project"] = project,
+                ["com.docker.compose.service"] = service
+            };
+            if (dependsOn is not null)
+                labels["com.docker.compose.depends_on"] = dependsOn;
+            return labels;
+        }
+
+        // Container names differ from service names on purpose: Compose's depends_on refers to services
+        var containers = new List<ContainerListResponse>
+        {
+            new() { ID = "app-1", Names = ["/shop-app"], Labels = Compose("shop", "app", "db:service_healthy:false,cache:service_started:true") },
+            new() { ID = "db-1", Names = ["/shop-database"], Labels = Compose("shop", "db") },
+            new() { ID = "cache-1", Names = ["/shop-cache-1"], Labels = Compose("shop", "cache") },
+            new() { ID = "cache-2", Names = ["/shop-cache-2"], Labels = Compose("shop", "cache") },
+            // Another project's "db" service is not a dependency of the shop app
+            new() { ID = "blog-db-1", Names = ["/blog-db"], Labels = Compose("blog", "db") },
+            // Older Compose releases recorded service names only
+            new() { ID = "blog-web-1", Names = ["/blog-web"], Labels = Compose("blog", "web", "db") }
+        };
+
+        var groups = builder.GroupDependentContainers(containers);
+
+        Assert.Equal(2, groups.Count);
+
+        var shop = groups.Values.Single(g => g.Any(c => c.ID == "app-1")).Select(c => c.ID).ToList();
+        Assert.Equal(["app-1", "cache-1", "cache-2", "db-1"], shop.Order().ToList());
+        Assert.Equal("app-1", shop[^1]);
+
+        var blog = groups.Values.Single(g => g.Any(c => c.ID == "blog-web-1")).Select(c => c.ID).ToList();
+        Assert.Equal(["blog-db-1", "blog-web-1"], blog);
+    }
+
+    [Fact]
     public void DependencyGraphBuilder_WhenCircularDependencyExists_ThrowsInvalidOperationException()
     {
         var builder = new DependencyGraphBuilder();

@@ -62,24 +62,11 @@ public class DependencyGraphBuilder
         {
             var containerName = container.Names.First().Replace("/", "");
 
-            if (container.Labels != null && container.Labels.TryGetValue("com.mobysync.depends-on", out var deps))
+            foreach (var dependency in ContainerDependencies.Of(container, monitoredContainers))
             {
-                foreach (var dependency in deps.Split(',').Select(dependency => dependency.Trim()))
-                {
-                    if (containerMap.ContainsKey(dependency))
-                    {
-                        adjacencyList[containerName].Add(dependency);
-                        adjacencyList[dependency].Add(containerName);
-                    }
-                }
-            }
-
-            // Sharing another container's network stack is a dependency on it, labelled or not
-            if (SharedNetwork.FindOwner(container, monitoredContainers) is { } networkOwner)
-            {
-                var ownerName = networkOwner.Names.First().Replace("/", "");
-                adjacencyList[containerName].Add(ownerName);
-                adjacencyList[ownerName].Add(containerName);
+                var dependencyName = dependency.Names.First().Replace("/", "");
+                adjacencyList[containerName].Add(dependencyName);
+                adjacencyList[dependencyName].Add(containerName);
             }
         }
 
@@ -124,10 +111,6 @@ public class DependencyGraphBuilder
         // Set used to detect circular dependencies
         var visiting = new HashSet<string>();
 
-        var containerMap = containers.ToDictionary(
-            container => container.Names.First().Replace("/", ""),
-            container => container);
-
         foreach (var container in containers)
         {
             Visit(container);
@@ -147,23 +130,9 @@ public class DependencyGraphBuilder
 
             visiting.Add(containerName);
 
-            if (container.Labels != null && container.Labels.TryGetValue("com.mobysync.depends-on", out var dependenciesString))
+            foreach (var dependency in ContainerDependencies.Of(container, containers))
             {
-                var dependencies = dependenciesString.Split(',')
-                    .Select(dependency => dependency.Trim());
-
-                foreach (var dependency in dependencies)
-                {
-                    if (containerMap.TryGetValue(dependency, out var dependencyContainer))
-                    {
-                        Visit(dependencyContainer);
-                    }
-                }
-            }
-
-            if (SharedNetwork.FindOwner(container, containers) is { } networkOwner)
-            {
-                Visit(networkOwner);
+                Visit(dependency);
             }
 
             visiting.Remove(containerName);

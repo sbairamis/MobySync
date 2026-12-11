@@ -10,7 +10,7 @@ MobySync keeps Docker containers up to date. It checks for new images on a sched
 - **Health verification.** New containers are verified using their Docker health check. Containers without one are monitored for crashes and restarts before the update is considered successful.
 - **Minimal downtime.** Images are pulled before any container is stopped. If a pull fails, the running container is left unchanged.
 - **Configuration preserved.** Volumes, networks and container settings carry over to the new container.
-- **Dependency ordering.** Containers are updated in the order defined by their dependencies. Containers that use another container's network, such as a VPN, are reconnected when it is replaced.
+- **Dependency ordering.** Containers are updated in dependency order, read from Docker Compose `depends_on` or the `com.mobysync.depends-on` label. Containers that use another container's network, such as a VPN, are reconnected when it is replaced.
 - **Update control.** Schedule updates, follow a specific tag per container, exclude containers and remove old images. Containers pinned to a version or digest are not updated.
 - **Self-update.** MobySync can update its own container.
 - **Registry support.** Docker Hub, GitHub Container Registry and other standard registries, including private and self-hosted registries with Basic authentication or plain HTTP. Transient registry errors are retried.
@@ -81,7 +81,7 @@ MobySync monitors all running containers by default.
 | Label | Description | Example |
 | :--- | :--- | :--- |
 | `com.mobysync.target-tag` | Tag to follow for this container. | `stable` |
-| `com.mobysync.depends-on` | Containers this container depends on. | `db, redis` |
+| `com.mobysync.depends-on` | Containers this container depends on. Not needed for Compose `depends_on`, which is read automatically. | `db, redis` |
 
 ### Private Registries
 
