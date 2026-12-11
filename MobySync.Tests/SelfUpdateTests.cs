@@ -184,6 +184,38 @@ public class SelfUpdateTests
     }
 
     [Fact]
+    public async Task CheckAndTriggerSelfUpdate_WhenSelfDisabledByLabel_SkipsSelfUpdate()
+    {
+        Environment.SetEnvironmentVariable("SELF_UPDATE", "true");
+        Environment.SetEnvironmentVariable("EXCLUDED_CONTAINERS", "");
+
+        var state = new SimulatedDockerState();
+        var self = CreateDefaultSelfContainer();
+        self.Labels[DockerHelper.EnableLabel] = "False";
+        state.Containers[SelfId] = self;
+        state.ImageDigests[SelfImageId] = [$"{SelfBaseImage}@sha256:old-digest"];
+
+        var registry = new FakeRegistryHelper(new Dictionary<string, string?>
+        {
+            [SelfImage] = "sha256:new-digest"
+        });
+
+        var helper = new DockerHelper(
+            NullLogger<DockerHelper>.Instance,
+            new FakeCredentialsHelper(),
+            registry,
+            state.CreateClient(),
+            TimeSpan.FromMilliseconds(5),
+            SelfHostname);
+
+        var failureSummary = await helper.CheckAndTriggerSelfUpdate();
+
+        Assert.Null(failureSummary);
+        Assert.Empty(state.PulledImages);
+        Assert.DoesNotContain(state.Containers.Values, c => c.Name == DockerHelper.SelfUpdaterContainerName);
+    }
+
+    [Fact]
     public async Task CheckAndTriggerSelfUpdate_WhenPinnedVersionTag_SkipsSelfUpdate()
     {
         Environment.SetEnvironmentVariable("SELF_UPDATE", "true");

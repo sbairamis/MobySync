@@ -82,6 +82,7 @@ MobySync monitors all running containers by default.
 | :--- | :--- | :--- |
 | `com.mobysync.target-tag` | Tag to follow for this container. | `stable` |
 | `com.mobysync.depends-on` | Containers this container depends on. Not needed for Compose `depends_on`, which is read automatically. | `db, redis` |
+| `com.mobysync.enable` | Set to `false` to exclude this container from updates. | `false` |
 
 ### Private Registries
 

@@ -10,6 +10,9 @@ public class DockerHelper
 {
     public const string SelfUpdaterContainerName = "mobysync-self-updater";
 
+    /// <summary>Set to "false" on a container to exclude it from updates, like listing it in EXCLUDED_CONTAINERS.</summary>
+    public const string EnableLabel = "com.mobysync.enable";
+
     private readonly IDockerClient _dockerClient;
     private readonly ILogger<DockerHelper> _logger;
     private readonly CredentialsHelper _credentialsHelper;
@@ -438,6 +441,10 @@ public class DockerHelper
         if (!string.IsNullOrEmpty(selfName))
             excluded.Add(selfName);
 
+        // A backup is the renamed original and keeps its labels, so a labelled container's backup is excluded as well
+        foreach (var container in allContainers.Where(IsDisabledByLabel))
+            excluded.Add(container.Names.First().TrimStart('/'));
+
         if (recoverOrphanedBackups && await _containerSwapper.RecoverOrphanedBackupsAsync(allContainers, excluded))
         {
             allContainers = await _dockerClient.Containers.ListContainersAsync(new ContainersListParameters { All = true });
@@ -491,6 +498,12 @@ public class DockerHelper
             }
         }
     }
+
+    private static bool IsDisabledByLabel(ContainerListResponse container) =>
+        container.Labels is not null
+        && container.Labels.TryGetValue(EnableLabel, out var value)
+        && bool.TryParse(value?.Trim(), out var enabled)
+        && !enabled;
 
     private static ContainerUpdateResult CreatedFromImageId(string containerName, string image) => new()
     {
@@ -552,6 +565,12 @@ public class DockerHelper
             if (_excludedContainers.Contains(selfName))
             {
                 _logger.LogInformation("Self container {Name} is in EXCLUDED_CONTAINERS — skipping self-update", selfName);
+                return null;
+            }
+
+            if (IsDisabledByLabel(self))
+            {
+                _logger.LogInformation("Self container {Name} has {Label}=false — skipping self-update", selfName, EnableLabel);
                 return null;
             }
 

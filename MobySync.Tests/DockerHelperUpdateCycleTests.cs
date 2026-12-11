@@ -1028,6 +1028,52 @@ public class DockerHelperUpdateCycleTests
     }
 
     [Fact]
+    public async Task ContainersDisabledByLabel_AreNotCheckedUpdatedTargetedOrRecovered()
+    {
+        var disabled = new Dictionary<string, string> { [DockerHelper.EnableLabel] = "false" };
+
+        var state = new SimulatedDockerState();
+        state.Containers["db-id"] = new SimulatedContainer
+        {
+            Id = "db-id", Name = "db", Image = "postgres:latest", ImageId = "sha256:pg-old", Running = true,
+            Labels = new Dictionary<string, string>(disabled)
+        };
+        state.Containers["web-id"] = new SimulatedContainer
+        {
+            Id = "web-id", Name = "web", Image = "nginx:latest", ImageId = "sha256:nginx-old", Running = true,
+            Labels = new Dictionary<string, string> { [DockerHelper.EnableLabel] = "true" }
+        };
+        // An interrupted swap's backup of a disabled container is left alone, as with EXCLUDED_CONTAINERS
+        state.Containers["cache-backup-id"] = new SimulatedContainer
+        {
+            Id = "cache-backup-id", Name = ContainerSwapper.GetBackupName("cache"), Image = "redis:latest", ImageId = "sha256:redis-old",
+            Running = false, Labels = new Dictionary<string, string>(disabled)
+        };
+        state.ImageDigests["sha256:pg-old"] = ["postgres@sha256:pg-old-digest"];
+        state.ImageDigests["sha256:nginx-old"] = ["nginx@sha256:nginx-old-digest"];
+
+        var registry = new FakeRegistryHelper(new Dictionary<string, string?>
+        {
+            ["postgres:latest"] = "sha256:pg-new-digest",
+            ["nginx:latest"] = "sha256:nginx-new-digest"
+        });
+
+        var helper = await TestEnv.WithCleanUpdateEnv(() => Task.FromResult(CreateHelper(state, registry)));
+
+        var check = await helper.CheckForAvailableUpdates();
+        Assert.Equal("web", Assert.Single(check.UpdatesAvailable).ContainerName);
+        Assert.False(await helper.IsMonitoredContainerRunning("db"));
+
+        var summary = await helper.CheckForImageUpdates();
+
+        Assert.Equal("web", Assert.Single(summary.Successes).ContainerName);
+        Assert.Equal(("nginx", "latest"), Assert.Single(state.PulledImages));
+        Assert.True(state.Containers.ContainsKey("db-id"));
+        Assert.Equal(ContainerSwapper.GetBackupName("cache"), state.Containers["cache-backup-id"].Name);
+        Assert.False(state.Containers["cache-backup-id"].Running);
+    }
+
+    [Fact]
     public async Task CheckForImageUpdates_RecordsOldAndNewImageVersionsFromTheOciLabel()
     {
         static DockerOCIImageConfig Versioned(string version) => new()
