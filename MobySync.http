@@ -12,6 +12,12 @@ X-API-KEY: {{apiKey}}
 
 ###
 
+GET {{baseUrl}}/api/version
+Accept: application/json
+X-API-KEY: {{apiKey}}
+
+###
+
 POST {{baseUrl}}/api/update/check
 Accept: application/json
 X-API-KEY: {{apiKey}}

@@ -10,6 +10,9 @@ public static class RouteExtensions
         endpoints.MapGet("/status", (UpdateCoordinator updateCoordinator) =>
             Results.Ok(updateCoordinator.GetStatus()));
 
+        endpoints.MapGet("/version", () =>
+            Results.Ok(new { version = AppVersion.Current }));
+
         endpoints.MapPost("/update/check", async (UpdateCoordinator updateCoordinator) =>
         {
             var checkSummary = await updateCoordinator.CheckForUpdates();

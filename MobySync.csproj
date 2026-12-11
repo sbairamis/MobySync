@@ -5,6 +5,7 @@
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
         <RootNamespace>MobySync</RootNamespace>
+        <Version>2.1.1</Version>
     </PropertyGroup>
 
     <ItemGroup>

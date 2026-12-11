@@ -973,6 +973,20 @@ public class NotificationAndApiTests
                 Assert.Equal("idle", doc.RootElement.GetProperty("state").GetString());
             }
 
+            // GET /api/version without API key -> 401
+            var (versionUnauthStatus, _) = await InvokeEndpointAsync("/api/version", apiKey: null);
+            Assert.Equal(StatusCodes.Status401Unauthorized, versionUnauthStatus);
+
+            // GET /api/version -> 200 with the assembly version, without build metadata
+            var (versionCode, versionBody) = await InvokeEndpointAsync("/api/version", "route-test-key");
+            Assert.Equal(StatusCodes.Status200OK, versionCode);
+            using (var doc = JsonDocument.Parse(versionBody))
+            {
+                var version = doc.RootElement.GetProperty("version").GetString();
+                Assert.Equal(AppVersion.Current, version);
+                Assert.Equal(typeof(AppVersion).Assembly.GetName().Version!.ToString(3), version);
+            }
+
             // POST /api/update/check -> 200 with web in updatesAvailable
             var (checkCode, checkBody) = await InvokeEndpointAsync("/api/update/check", "route-test-key");
             Assert.Equal(StatusCodes.Status200OK, checkCode);
