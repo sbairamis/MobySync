@@ -1,0 +1,73 @@
+name: Bug report
+description: Report a problem with MobySync.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Thank you for taking the time to report a problem. To report a security vulnerability, follow the
+        [security policy](https://github.com/sbairamis/MobySync/security/policy) instead of opening an issue.
+  - type: input
+    id: version
+    attributes:
+      label: MobySync version
+      description: "The image tag you run, or the response of `GET /api/version`."
+      placeholder: "2.2.0"
+    validations:
+      required: true
+  - type: input
+    id: docker-version
+    attributes:
+      label: Docker version
+      description: "The output of `docker version --format '{{.Server.Version}}'`."
+      placeholder: "29.0.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - linux/amd64
+        - linux/arm64
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the problem, and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run a container with ...
+        2. Trigger an update with ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: configuration
+    attributes:
+      label: Configuration
+      description: The MobySync service from your `compose.yml`, and the labels of the affected containers. Remove API keys, webhook URLs and credentials.
+      render: yaml
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The relevant output of `docker logs mobysync`. Remove any secrets.
+      render: shell
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched the existing issues, and this is not a duplicate.
+          required: true
+        - label: I removed API keys, webhook URLs and other secrets from this report.
+          required: true
