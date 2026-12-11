@@ -333,6 +333,9 @@ public class DockerHelper
         var updateSummary = new UpdateSummary();
         var stopwatch = Stopwatch.StartNew();
 
+        // The name comes from the API request: match containers with it as given, but log only a cleaned copy
+        var loggedName = LogSanitizer.Clean(containerName);
+
         try
         {
             var monitoredContainers = await GetMonitoredContainers(recoverOrphanedBackups: true);
@@ -345,7 +348,7 @@ public class DockerHelper
 
             if (targetContainer is null)
             {
-                _logger.LogWarning("Targeted update skipped: monitored running container '{Container}' was not found", containerName);
+                _logger.LogWarning("Targeted update skipped: monitored running container '{Container}' was not found", loggedName);
                 return updateSummary;
             }
 
@@ -356,7 +359,7 @@ public class DockerHelper
                 var cyclicMatch = cyclicGroups.FirstOrDefault(g => g.Containers.Any(c => c.ID == targetContainer.ID));
                 if (cyclicMatch.Containers is not null)
                 {
-                    _logger.LogError("Skipping targeted update for {Container} due to circular dependency: {Error}", containerName, cyclicMatch.ErrorMessage);
+                    _logger.LogError("Skipping targeted update for {Container} due to circular dependency: {Error}", loggedName, cyclicMatch.ErrorMessage);
                     foreach (var container in cyclicMatch.Containers)
                     {
                         updateSummary.Skipped.Add(new ContainerUpdateResult
@@ -400,14 +403,14 @@ public class DockerHelper
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "An unexpected error occurred while trying to run targeted update for {Container}.", containerName);
+            _logger.LogError(ex, "An unexpected error occurred while trying to run targeted update for {Container}.", loggedName);
         }
         finally
         {
             updateSummary.TotalDuration = stopwatch.Elapsed;
 
             _logger.LogInformation("Targeted update cycle for {Container} finished in {Duration}. Successes: {Success}, Rollbacks: {Rollback}, Failed Pulls: {Failed}",
-                containerName, updateSummary.TotalDuration.ToString(@"hh\:mm\:ss"), updateSummary.Successes.Count, updateSummary.Rollbacks.Count, updateSummary.FailedPulls.Count);
+                loggedName, updateSummary.TotalDuration.ToString(@"hh\:mm\:ss"), updateSummary.Successes.Count, updateSummary.Rollbacks.Count, updateSummary.FailedPulls.Count);
         }
 
         return updateSummary;

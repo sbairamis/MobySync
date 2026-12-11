@@ -114,7 +114,7 @@ public class UpdateCoordinator(DockerHelper dockerHelper, IEnumerable<INotificat
     private async Task<UpdateSummary> StartTargetedUpdateCycle(string containerName, bool includeDependencies)
     {
         logger.LogInformation("Targeted update cycle starting for {Container} (includeDependencies={IncludeDependencies})",
-            containerName, includeDependencies);
+            LogSanitizer.Clean(containerName), includeDependencies);
 
         foreach (var helper in notificationHelpers.Where(h => h.IsConfigured))
         {
@@ -213,7 +213,7 @@ public class UpdateCoordinator(DockerHelper dockerHelper, IEnumerable<INotificat
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Failed to verify monitored container {ContainerName} for targeted update", containerName);
+            logger.LogError(ex, "Failed to verify monitored container {ContainerName} for targeted update", LogSanitizer.Clean(containerName));
             _updateProcessLock.Release();
             return TargetedTriggerStatus.ContainerNotFound;
         }
